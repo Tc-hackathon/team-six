@@ -166,7 +166,11 @@ describe('ChatCentricShell', () => {
     fireEvent.keyDown(textarea, { key: 'Enter' });
 
     expect(screen.getByRole('log')).toHaveTextContent('Créer une demande Data Analyst');
-    expect(await screen.findByRole('button', { name: /Ouvrir «/i })).toBeInTheDocument();
+    expect(
+      await screen.findByRole('button', {
+        name: /Ajuster et soumettre dans le tiroir Demande/i,
+      }),
+    ).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole('button', { name: 'Nouvelle conversation' }));
     expect(screen.getByRole('heading', { name: 'Bonjour, Nassim' })).toBeInTheDocument();

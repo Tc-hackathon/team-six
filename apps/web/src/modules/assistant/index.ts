@@ -22,6 +22,8 @@ export {
   openCitationInDocumentViewer,
   openPanelFromDirective,
 } from './panelBridge';
+export { A1GrillMeCard, type A1GrillMeCardProps } from './cards/A1GrillMeCard';
+export { A8SynthesisCard, type A8SynthesisCardProps } from './cards/A8SynthesisCard';
 export { JsonUiRenderer, type JsonUiRendererProps } from './renderer/JsonUiRenderer';
 export {
   ALLOWED_UI_BLOCK_TYPES,

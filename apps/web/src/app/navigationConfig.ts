@@ -195,7 +195,7 @@ const ROLE_WORKSPACES: Readonly<Record<Exclude<UserRole, 'candidat'>, RoleWorksp
       'Décrivez un besoin de recrutement ou posez une question sur vos demandes…',
     panels: requirePanels('managerDemandes', 'managerNouvelleDemande', 'managerDecisions'),
     samplePrompts: [
-      'M’aider à formuler une nouvelle demande de recrutement',
+      'J’ai besoin d’un développeur polyvalent',
       'Quelles demandes attendent une précision de ma part ?',
       'Résumer les décisions finales à co-valider',
     ],

@@ -120,6 +120,23 @@ function formatPayloadValue(value: unknown): string {
   }
 }
 
+function readStringPayloadValue(
+  payload: Readonly<Record<string, unknown>> | undefined,
+  key: string,
+): string | null {
+  const raw = payload?.[key];
+  return typeof raw === 'string' && raw.trim().length > 0 ? raw.trim() : null;
+}
+
+function readStringArrayPayload(
+  payload: Readonly<Record<string, unknown>> | undefined,
+  key: string,
+): string[] {
+  const raw = payload?.[key];
+  if (!Array.isArray(raw)) return [];
+  return raw.filter((item): item is string => typeof item === 'string' && item.trim().length > 0);
+}
+
 function renderSpecializedPanel(panel: PanelDescriptor) {
   switch (panel.kind) {
     case 'manager-demandes':
@@ -148,6 +165,8 @@ function renderSpecializedPanel(panel: PanelDescriptor) {
         <DrhDecisionsPanel
           key={panel.id}
           initialOffreId={readNumericPayload(panel.payload, ['offre_id', 'offreId'])}
+          a8Summary={readStringPayloadValue(panel.payload, 'a8_summary')}
+          a8Points={readStringArrayPayload(panel.payload, 'a8_points')}
         />
       );
     case 'drh-audit':

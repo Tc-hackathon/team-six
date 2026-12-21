@@ -50,7 +50,22 @@ function readCausePayload(payload: Readonly<Record<string, unknown>> | undefined
   if (raw === 'depart' || raw === 'creation_poste' || raw === 'hausse_activite') {
     return raw;
   }
+  if (raw === 'REMPLACEMENT') return 'depart';
+  if (raw === 'CREATION') return 'creation_poste';
+  if (raw === 'SURCROIT') return 'hausse_activite';
   return 'hausse_activite';
+}
+
+function readMissionsPayload(payload: Readonly<Record<string, unknown>> | undefined): string {
+  const raw = payload?.missions;
+  if (typeof raw === 'string') return raw;
+  if (Array.isArray(raw)) {
+    const lines = raw
+      .filter((item): item is string => typeof item === 'string' && item.trim().length > 0)
+      .map((item) => `• ${item.trim()}`);
+    return lines.join('\n');
+  }
+  return '';
 }
 
 function readLieuxPayload(
@@ -61,6 +76,19 @@ function readLieuxPayload(
   if (Array.isArray(raw)) {
     const valid: LieuRepartition[] = [];
     for (const entry of raw as unknown[]) {
+      if (typeof entry === 'string') {
+        const [rawWilaya, rawCount] = entry.split(':');
+        const wilaya = rawWilaya?.trim() ?? '';
+        const parsedCount = Number(rawCount);
+        if (wilaya.length > 0) {
+          valid.push({
+            wilaya,
+            nb_postes:
+              Number.isFinite(parsedCount) && parsedCount > 0 ? Math.round(parsedCount) : 1,
+          });
+        }
+        continue;
+      }
       if (typeof entry !== 'object' || entry === null) continue;
       const rec = entry as Record<string, unknown>;
       if (
@@ -76,42 +104,107 @@ function readLieuxPayload(
   return [{ wilaya: 'Oran', nb_postes: Math.max(1, fallbackTotal) }];
 }
 
+function readStringArrayField(
+  payload: Readonly<Record<string, unknown>> | undefined,
+  key: string,
+): string[] {
+  const raw = payload?.[key];
+  if (!Array.isArray(raw)) return [];
+  return raw.filter((item): item is string => typeof item === 'string' && item.trim().length > 0);
+}
+
 function readInitialCriteriaFromPayload(
   payload: Readonly<Record<string, unknown>> | undefined,
 ): EditableCriterion[] | null {
-  const raw = payload?.criteres;
-  if (!Array.isArray(raw) || raw.length === 0) return null;
   const parsed: EditableCriterion[] = [];
-  for (let idx = 0; idx < raw.length; idx += 1) {
-    const entry: unknown = raw[idx];
-    if (typeof entry !== 'object' || entry === null) continue;
-    const rec = entry as Record<string, unknown>;
-    const libelle = typeof rec.libelle === 'string' ? rec.libelle.trim() : '';
-    if (!libelle) continue;
-    const categorie: CritereCategorie = rec.categorie === 'FORMABLE' ? 'FORMABLE' : 'INDISPENSABLE';
-    const rawMode = rec.mode_verification;
-    const mode: ModeVerification =
-      rawMode === 'cv' ||
-      rawMode === 'entretien' ||
-      rawMode === 'test' ||
-      rawMode === 'mise_en_situation'
-        ? rawMode
-        : 'entretien';
-    parsed.push({
-      clientId: `prefill-${String(idx)}-${libelle}`,
-      libelle,
-      competence_id: typeof rec.competence_id === 'number' ? rec.competence_id : null,
-      categorie,
-      mode_verification: mode,
-      description: typeof rec.description === 'string' ? rec.description : null,
-      manualWeight: typeof rec.poids === 'number' ? rec.poids : 0,
-    });
+  const raw = payload?.criteres;
+  if (Array.isArray(raw) && raw.length > 0) {
+    for (let idx = 0; idx < raw.length; idx += 1) {
+      const entry: unknown = raw[idx];
+      if (typeof entry !== 'object' || entry === null) continue;
+      const rec = entry as Record<string, unknown>;
+      const libelle = typeof rec.libelle === 'string' ? rec.libelle.trim() : '';
+      if (!libelle) continue;
+      const categorie: CritereCategorie =
+        rec.categorie === 'FORMABLE' ? 'FORMABLE' : 'INDISPENSABLE';
+      const rawMode = rec.mode_verification;
+      const mode: ModeVerification =
+        rawMode === 'cv' ||
+        rawMode === 'entretien' ||
+        rawMode === 'test' ||
+        rawMode === 'mise_en_situation'
+          ? rawMode
+          : 'entretien';
+      parsed.push({
+        clientId: `prefill-${String(idx)}-${libelle}`,
+        libelle,
+        competence_id: typeof rec.competence_id === 'number' ? rec.competence_id : null,
+        categorie,
+        mode_verification: mode,
+        description: typeof rec.description === 'string' ? rec.description : null,
+        manualWeight: typeof rec.poids === 'number' ? rec.poids : 0,
+      });
+    }
+  } else if (payload) {
+    // Format natif A1 Grill-me (`_build_draft_panel_params`)
+    const indispensables = readStringArrayField(payload, 'criteres_indispensables');
+    const importants = readStringArrayField(payload, 'criteres_importants');
+    const formables = readStringArrayField(payload, 'criteres_formables');
+    let seq = 0;
+    for (const label of indispensables) {
+      parsed.push({
+        clientId: `a1-indisp-${String(seq)}-${label}`,
+        libelle: label.trim(),
+        competence_id: null,
+        categorie: 'INDISPENSABLE',
+        mode_verification: 'entretien',
+        description: 'Suggéré INDISPENSABLE par l’assistant A1 (Grill-me)',
+        manualWeight: 0,
+      });
+      seq += 1;
+    }
+    for (const label of importants) {
+      parsed.push({
+        clientId: `a1-imp-${String(seq)}-${label}`,
+        libelle: label.trim(),
+        competence_id: null,
+        categorie: 'INDISPENSABLE',
+        mode_verification: 'entretien',
+        description: 'Classé IMPORTANT par A1 — reclassable en FORMABLE si besoin',
+        manualWeight: 0,
+      });
+      seq += 1;
+    }
+    for (const label of formables) {
+      parsed.push({
+        clientId: `a1-form-${String(seq)}-${label}`,
+        libelle: label.trim(),
+        competence_id: null,
+        categorie: 'FORMABLE',
+        mode_verification: 'cv',
+        description: 'Suggéré FORMABLE par l’assistant A1 (acquérable à l’intégration)',
+        manualWeight: 0,
+      });
+      seq += 1;
+    }
   }
   if (parsed.length === 0) return null;
   const weights = computeAutoWeights(parsed.length);
   return parsed.map((item, idx) => ({
     ...item,
     manualWeight: item.manualWeight > 0 ? item.manualWeight : (weights[idx] ?? 0),
+  }));
+}
+
+function readInitialLanguesFromPayload(
+  payload: Readonly<Record<string, unknown>> | undefined,
+): LangueExigee[] | null {
+  const list = readStringArrayField(payload, 'langues');
+  if (list.length === 0) return null;
+  return list.map((lang) => ({
+    langue: lang.trim(),
+    niveau: 'Courant',
+    categorie: 'INDISPENSABLE',
   }));
 }
 
@@ -187,7 +280,15 @@ export function ManagerDemandeDrawer({ initialPayload }: ManagerDemandeDrawerPro
   const departmentsQuery = useDepartments();
   const createMutation = useCreateDemande();
 
-  const initialNbPostes = Math.max(1, readNumberPayload(initialPayload, 'nb_postes', 1));
+  const initialLieux = readLieuxPayload(
+    initialPayload,
+    readNumberPayload(initialPayload, 'nb_postes', 1),
+  );
+  const initialLieuxSum = initialLieux.reduce((acc, item) => acc + item.nb_postes, 0);
+  const initialNbPostes = Math.max(
+    1,
+    readNumberPayload(initialPayload, 'nb_postes', initialLieuxSum),
+  );
   const payloadDeptId = readNumberPayload(initialPayload, 'department_id', 0);
 
   const [selectedDepartmentId, setSelectedDepartmentId] = useState<number | null>(
@@ -206,14 +307,12 @@ export function ManagerDemandeDrawer({ initialPayload }: ManagerDemandeDrawerPro
   const [justification, setJustification] = useState(() =>
     readStringPayload(initialPayload, 'justification'),
   );
-  const [missions, setMissions] = useState(() => readStringPayload(initialPayload, 'missions'));
+  const [missions, setMissions] = useState(() => readMissionsPayload(initialPayload));
   const [responsabilites, setResponsabilites] = useState(() =>
     readStringPayload(initialPayload, 'responsabilites'),
   );
   const [nbPostes, setNbPostes] = useState<number>(initialNbPostes);
-  const [lieux, setLieux] = useState<LieuRepartition[]>(() =>
-    readLieuxPayload(initialPayload, initialNbPostes),
-  );
+  const [lieux, setLieux] = useState<LieuRepartition[]>(() => initialLieux);
   const [experienceMinMois, setExperienceMinMois] = useState<number>(() =>
     Math.max(0, readNumberPayload(initialPayload, 'experience_min_mois', 12)),
   );
@@ -223,7 +322,9 @@ export function ManagerDemandeDrawer({ initialPayload }: ManagerDemandeDrawerPro
   const [dateSouhaitee, setDateSouhaitee] = useState(() =>
     readStringPayload(initialPayload, 'date_souhaitee'),
   );
-  const [languesOverride, setLanguesOverride] = useState<LangueExigee[] | null>(null);
+  const [languesOverride, setLanguesOverride] = useState<LangueExigee[] | null>(() =>
+    readInitialLanguesFromPayload(initialPayload),
+  );
   const [weightMode, setWeightMode] = useState<'auto' | 'manual'>('auto');
   const [criteriaOverride, setCriteriaOverride] = useState<EditableCriterion[] | null>(() =>
     readInitialCriteriaFromPayload(initialPayload),
@@ -402,8 +503,9 @@ export function ManagerDemandeDrawer({ initialPayload }: ManagerDemandeDrawerPro
     <form className="demande-form" onSubmit={handleFormSubmit} noValidate>
       {initialPayload && Object.keys(initialPayload).length > 0 ? (
         <div className="demande-alert demande-alert--info" role="status">
-          Formulaire pré-rempli depuis le fil de conversation. Relisez les critères et validez avant
-          envoi à la DRH.
+          {initialPayload.auto_submit === false
+            ? 'Brouillon pré-rempli par l’assistant A1 (Grill-me) — non soumis automatiquement. Ajustez les missions, critères et poids puis soumettez à la DRH.'
+            : 'Formulaire pré-rempli depuis le fil de conversation. Relisez les critères et validez avant envoi à la DRH.'}
         </div>
       ) : null}
 
