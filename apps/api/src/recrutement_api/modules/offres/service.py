@@ -14,6 +14,7 @@ Règles métier appliquées côté serveur :
 """
 
 from collections import defaultdict
+from collections.abc import Sequence
 from decimal import ROUND_HALF_UP, Decimal
 from typing import Any
 
@@ -28,6 +29,7 @@ from recrutement_api.modules.demandes import (
     DemandeStatus,
     FicheVersionRead,
     ModeVerification,
+    filter_non_refused_demande_ids,
     get_demande_snapshot,
     get_fiche_version_criteres,
     list_demande_ids_by_department,
@@ -1054,3 +1056,38 @@ def list_recruteur_offre_ids(session: Session, recruteur_id: int) -> list[int]:
     """Helper inter-modules (ABAC `audit` / `rag`) : retourne les IDs des offres d'un recruteur."""
     rows = session.exec(select(Offre.id).where(Offre.recruteur_id == recruteur_id)).all()
     return [row for row in rows if row is not None]
+
+
+def list_active_offre_ids(
+    session: Session,
+    *,
+    demande_ids: Sequence[int] | None = None,
+) -> list[int]:
+    """Retourne les IDs des offres actives (non clôturées et dont la demande n'est pas refusée)."""
+    if demande_ids is not None and len(demande_ids) == 0:
+        return []
+
+    closed_values = tuple(status_item.value for status_item in CLOSED_OFFRE_STATUSES)
+    stmt = select(Offre.id, Offre.demande_id).where(col(Offre.statut).notin_(closed_values))
+    if demande_ids is not None:
+        stmt = stmt.where(col(Offre.demande_id).in_(demande_ids))
+
+    rows = session.exec(stmt).all()
+    if not rows:
+        return []
+
+    candidate_demande_ids = list({demande_id for _, demande_id in rows})
+    non_refused_demandes = filter_non_refused_demande_ids(session, candidate_demande_ids)
+    return sorted(
+        offre_id
+        for offre_id, demande_id in rows
+        if offre_id is not None and demande_id in non_refused_demandes
+    )
+
+
+def get_offre_audit_context(session: Session, offre_id: int) -> tuple[int | None, str | None]:
+    """Retourne `(demande_id, statut)` d'une offre pour enrichir les événements `audit_logs`."""
+    row = session.exec(select(Offre.demande_id, Offre.statut).where(Offre.id == offre_id)).first()
+    if row is None:
+        return None, None
+    return row[0], row[1]
