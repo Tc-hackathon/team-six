@@ -6,8 +6,14 @@ import {
 } from 'react';
 
 import {
+  ManagerDecisionsPanel,
+  ManagerDemandeDrawer,
+  ManagerDemandesPanel,
+} from '@/modules/demandes';
+import {
   PANEL_MAX_WIDTH,
   PANEL_MIN_WIDTH,
+  type PanelDescriptor,
   closePanel,
   setPanelWidth,
   usePanelState,
@@ -26,6 +32,20 @@ function formatPayloadValue(value: unknown): string {
     return JSON.stringify(value);
   } catch {
     return 'Valeur complexe';
+  }
+}
+
+function renderSpecializedPanel(panel: PanelDescriptor) {
+  switch (panel.kind) {
+    case 'manager-demandes':
+    case 'demande-detail':
+      return <ManagerDemandesPanel key={panel.id} initialPayload={panel.payload} />;
+    case 'manager-nouvelle-demande':
+      return <ManagerDemandeDrawer key={panel.id} initialPayload={panel.payload} />;
+    case 'manager-decisions':
+      return <ManagerDecisionsPanel key={panel.id} initialPayload={panel.payload} />;
+    default:
+      return null;
   }
 }
 
@@ -78,6 +98,7 @@ export function RightPanelHost() {
 
   const meta = getPanelMetaByKind(activePanel.kind);
   const PanelIcon = meta?.icon ?? PanelRightIcon;
+  const specializedContent = renderSpecializedPanel(activePanel);
   const payloadEntries = activePanel.payload ? Object.entries(activePanel.payload) : [];
 
   function handleResizeStart(event: ReactPointerEvent<HTMLDivElement>) {
@@ -142,39 +163,45 @@ export function RightPanelHost() {
       </header>
 
       <div className="right-panel__body">
-        {payloadEntries.length > 0 ? (
-          <section className="panel-context-card" aria-label="Contexte transmis">
-            <h3 className="panel-context-card__title">Contexte sélectionné</h3>
-            <dl className="panel-context-card__list">
-              {payloadEntries.map(([key, value]) => (
-                <div key={key} className="panel-context-card__row">
-                  <dt>{key}</dt>
-                  <dd>
-                    {key === 'statut' && typeof value === 'string' ? (
-                      <StatusBadge status={value} />
-                    ) : (
-                      formatPayloadValue(value)
-                    )}
-                  </dd>
-                </div>
-              ))}
-            </dl>
-          </section>
-        ) : null}
+        {specializedContent ? (
+          specializedContent
+        ) : (
+          <>
+            {payloadEntries.length > 0 ? (
+              <section className="panel-context-card" aria-label="Contexte transmis">
+                <h3 className="panel-context-card__title">Contexte sélectionné</h3>
+                <dl className="panel-context-card__list">
+                  {payloadEntries.map(([key, value]) => (
+                    <div key={key} className="panel-context-card__row">
+                      <dt>{key}</dt>
+                      <dd>
+                        {key === 'statut' && typeof value === 'string' ? (
+                          <StatusBadge status={value} />
+                        ) : (
+                          formatPayloadValue(value)
+                        )}
+                      </dd>
+                    </div>
+                  ))}
+                </dl>
+              </section>
+            ) : null}
 
-        <EmptyState
-          icon={<PanelIcon size={20} />}
-          title={meta?.label ?? activePanel.title}
-          description={
-            meta?.description ??
-            'Ce panneau latéral est prêt à accueillir son module métier (formulaires, tableaux, planning, CV ou grilles).'
-          }
-          action={
-            meta ? (
-              <span className="panel-slot-badge">Emplacement réservé · {meta.ownerTag}</span>
-            ) : undefined
-          }
-        />
+            <EmptyState
+              icon={<PanelIcon size={20} />}
+              title={meta?.label ?? activePanel.title}
+              description={
+                meta?.description ??
+                'Ce panneau latéral est prêt à accueillir son module métier (formulaires, tableaux, planning, CV ou grilles).'
+              }
+              action={
+                meta ? (
+                  <span className="panel-slot-badge">Emplacement réservé · {meta.ownerTag}</span>
+                ) : undefined
+              }
+            />
+          </>
+        )}
       </div>
     </aside>
   );
