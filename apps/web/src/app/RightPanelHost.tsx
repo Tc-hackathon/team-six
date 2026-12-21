@@ -13,6 +13,7 @@ import {
   ManagerDemandeDrawer,
   ManagerDemandesPanel,
 } from '@/modules/demandes';
+import { DocumentViewerDrawer, parseDocumentViewerPayload } from '@/modules/documents';
 import { DrhStrategyReviewPanel } from '@/modules/offres';
 import {
   PANEL_MAX_WIDTH,
@@ -97,6 +98,18 @@ function renderSpecializedPanel(panel: PanelDescriptor) {
           initialOffreId={readNumericPayload(panel.payload, ['offre_id', 'offreId'])}
         />
       );
+    case 'document-viewer': {
+      const parsed = parseDocumentViewerPayload(panel.payload);
+      return (
+        <DocumentViewerDrawer
+          key={panel.id}
+          documentId={parsed.documentId}
+          candidatureId={parsed.candidatureId}
+          filename={parsed.filename}
+          citation={parsed.citation}
+        />
+      );
+    }
     default:
       return null;
   }

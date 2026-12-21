@@ -203,6 +203,27 @@ async function requestVoid(
  * GET sur l'API (préfixe /api, même origine) avec validation du contrat par un schéma zod.
  * `acceptedStatuses` permet de lire le corps d'un statut d'erreur documenté (ex. 503 de /health).
  */
+export interface BlobResponse {
+  blob: Blob;
+  contentType: string;
+  filename: string | null;
+  sizeBytes: number;
+}
+
+function extractFilenameFromDisposition(header: string | null): string | null {
+  if (!header) return null;
+  const utf8Match = /filename\*=UTF-8''([^;]+)/i.exec(header);
+  if (utf8Match?.[1]) {
+    try {
+      return decodeURIComponent(utf8Match[1].trim());
+    } catch {
+      return utf8Match[1].trim();
+    }
+  }
+  const plainMatch = /filename="?([^";]+)"?/i.exec(header);
+  return plainMatch?.[1]?.trim() ?? null;
+}
+
 export function apiGet<T>(
   path: string,
   schema: z.ZodType<T>,
@@ -248,4 +269,40 @@ export function apiPatch<T>(
 
 export function apiDelete(path: string, options: RequestOptions = {}): Promise<void> {
   return requestVoid('DELETE', path, undefined, options);
+}
+
+/**
+ * Télécharge un flux binaire authentifié (PDF, image, DOCX) avec gestion 401 refresh
+ * et traduction des réponses d'erreur JSON (403 ABAC, 404, etc.) en `ApiError`.
+ */
+export async function apiGetBlob(
+  path: string,
+  options: RequestOptions = {},
+): Promise<BlobResponse> {
+  const mergedOptions: RequestOptions = {
+    ...options,
+    headers: {
+      Accept: '*/*',
+      ...options.headers,
+    },
+  };
+  const response = await sendRequest('GET', path, undefined, mergedOptions);
+  if (!response.ok) {
+    const responseBody = await readJson(response).catch(() => null);
+    const { message, code } = extractErrorDetails(responseBody, response.status);
+    throw new ApiError(message, response.status, responseBody, code);
+  }
+  const blob = await response.blob();
+  const contentType =
+    response.headers.get('Content-Type') ?? (blob.type || 'application/octet-stream');
+  const filename = extractFilenameFromDisposition(response.headers.get('Content-Disposition'));
+  const lengthHeader = response.headers.get('Content-Length');
+  const parsedLength = lengthHeader ? Number(lengthHeader) : Number.NaN;
+  const sizeBytes = Number.isFinite(parsedLength) && parsedLength >= 0 ? parsedLength : blob.size;
+  return {
+    blob,
+    contentType,
+    filename,
+    sizeBytes,
+  };
 }
