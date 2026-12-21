@@ -388,7 +388,7 @@ def handle_action_approval(
         )
         alert = StatusAlertCardBlock(
             props=StatusAlertCardProps(
-                code="CONFLICT",
+                code="ERROR",
                 severity="warning",
                 title="Action déjà traitée ou expirée",
                 reason=exc.message,
