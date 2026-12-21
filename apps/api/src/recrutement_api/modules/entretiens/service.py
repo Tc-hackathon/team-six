@@ -74,6 +74,7 @@ from recrutement_api.modules.entretiens.schemas import (
     AvailabilitySlotRead,
     CandidateResponseAction,
     CandidateResponseRequest,
+    CandidateSlotTokenContextRead,
     CandidatureContraintesRead,
     ContrainteEntretienSummary,
     ContrainteSlotSummary,
@@ -94,6 +95,7 @@ from recrutement_api.modules.entretiens.schemas import (
 from recrutement_api.modules.offres import (
     get_offre_audit_context,
     get_offre_current_version_id,
+    get_offre_notification_info,
     list_offre_ids_by_demande_ids,
 )
 from recrutement_api.modules.organisation import (
@@ -1168,6 +1170,66 @@ def get_entretien_detail(
         [entretien],
         hide_internal_questions=(current_user.role == UserRole.CANDIDAT),
     )[0]
+
+
+def get_entretien_by_slot_token(
+    session: Session,
+    raw_token: str,
+) -> CandidateSlotTokenContextRead:
+    """Résout un lien email candidat (`/candidat/creneau/:token`) en lecture seule sans JWT."""
+    cleaned = raw_token.strip()
+    if len(cleaned) < 16:
+        raise EntretienUnauthorizedError(
+            "Jeton de sélection de créneau invalide.",
+            code="SLOT_TOKEN_INVALID",
+        )
+
+    token_hash = _hash_slot_token(cleaned)
+    token_row = session.exec(
+        select(CandidateSlotToken).where(CandidateSlotToken.token_hash == token_hash)
+    ).first()
+    if token_row is None:
+        raise EntretienUnauthorizedError(
+            "Jeton de sélection de créneau invalide.",
+            code="SLOT_TOKEN_INVALID",
+        )
+    if token_row.used_at is not None:
+        raise EntretienUnauthorizedError(
+            "Ce lien de sélection de créneau a déjà été utilisé.",
+            code="SLOT_TOKEN_ALREADY_USED",
+        )
+    if token_row.expires_at <= utcnow():
+        raise EntretienUnauthorizedError(
+            "Ce lien de sélection de créneau a expiré.",
+            code="SLOT_TOKEN_EXPIRED",
+        )
+
+    entretien = session.get(Entretien, token_row.entretien_id)
+    if entretien is None:
+        raise EntretienNotFoundError(
+            f"Entretien {token_row.entretien_id} introuvable.",
+            code="INTERVIEW_NOT_FOUND",
+        )
+
+    ctx = _require_candidature_context(session, entretien.candidature_id)
+    offre_titre: str | None = None
+    target_offre_id = entretien.offre_id if entretien.offre_id is not None else ctx.offre_id
+    if target_offre_id is not None:
+        offre_info = get_offre_notification_info(session, target_offre_id)
+        if offre_info is not None:
+            offre_titre = offre_info.titre
+
+    hydrated = _hydrate_entretiens(
+        session,
+        [entretien],
+        hide_internal_questions=True,
+    )[0]
+    return CandidateSlotTokenContextRead(
+        entretien=hydrated,
+        offre_titre=offre_titre,
+        candidat_prenom=ctx.candidat_prenom,
+        token_expires_at=token_row.expires_at,
+    )
 
 
 def update_entretien_preparation(
