@@ -43,8 +43,20 @@ python -c "import secrets; print(secrets.token_urlsafe(24))"
 | `POSTGRES_DB` | Nom de la base | `doxa_recrutement` |
 | `POSTGRES_PORT` | Port exposé sur votre machine | `5432` (changez-le s'il est déjà pris, et dans `DATABASE_URL`) |
 | `DATABASE_URL` | URL utilisée par l'API et Alembic | reprend les quatre valeurs ci-dessus |
+| `JWT_SECRET` | Clé secrète de signature des jetons JWT (32+ caractères) | à générer |
+| `JWT_ALGORITHM` | Algorithme de signature JWT | `HS256` |
+| `LLM_PROVIDER` | Mode client LLM (`openai` ou `openai_compatible`) | `openai_compatible` |
+| `LLM_API_KEY` | Clé API du fournisseur LLM retenu (non requise en CI/tests mockés) | clé personnelle dans `.env` |
+| `LLM_BASE_URL` | URL de base pour fournisseur compatible OpenAI (OpenRouter, Groq, Gemini, Ollama) ; vide pour OpenAI direct | vide ou URL du fournisseur |
+| `LLM_FAST_MODEL` | Modèle rapide (routeur A0, extraction) | `gpt-4o-mini` |
+| `LLM_SMART_MODEL` | Modèle avancé (agents A3/A7, synthèse A8) | `gpt-4o` |
+| `LLM_EMBEDDING_MODEL` | Modèle d'embeddings pour `pgvector` | `text-embedding-3-small` |
+| `LLM_TEMPERATURE` | Température par défaut (déterminisme) | `0.0` |
+| `LLM_TIMEOUT_SECONDS` | Délai maximal d'un appel LLM (secondes) | `30.0` |
+| `LLM_MAX_RETRIES` | Nombre de relances réseau du client LLM | `1` |
+| `ASSISTANT_CHECKPOINTER` | Backend du checkpointer LangGraph (`memory`) | `memory` |
 
-Aucune clé externe n'est nécessaire pour l'instant. La clé du fournisseur LLM arrivera avec la première phase IA.
+> **Confidentialité IA (zéro LangSmith)** : aucune trace n'est envoyée vers un service externe. Toutes les étapes d'exécution sont enregistrées localement dans la table PostgreSQL `ai_run_logs`.
 
 ## 4. Démarrer l'infrastructure
 
