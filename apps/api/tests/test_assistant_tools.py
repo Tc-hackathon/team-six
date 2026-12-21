@@ -17,18 +17,21 @@ from datetime import UTC, datetime, timedelta
 from typing import Any
 from uuid import uuid4
 
+import jwt
 import pytest
 from fastapi.testclient import TestClient
+from langchain_core.runnables import RunnableConfig
 from pydantic import ValidationError
 from sqlmodel import Session, select
 
+from recrutement_api.core.config import get_settings
 from recrutement_api.core.db import get_engine
-from recrutement_api.core.security import create_access_token
 from recrutement_api.modules.assistant.context import (
     CONFIGURABLE_CONTEXT_KEY,
     ROLE_TOOLS,
     AgentUserContext,
     AssistantPermissionError,
+    resolve_jwt_secret,
 )
 from recrutement_api.modules.assistant.pending_actions import (
     PENDING_ACTION_TTL,
@@ -79,7 +82,7 @@ def _ctx(role: Any, user_id: int = 10) -> AgentUserContext:
 def _config(
     context: AgentUserContext,
     adapter: InMemoryStubToolsAdapter | None = None,
-) -> dict[str, Any]:
+) -> RunnableConfig:
     configurable: dict[str, Any] = {
         "thread_id": uuid4().hex,
         CONFIGURABLE_CONTEXT_KEY: context,
@@ -430,18 +433,23 @@ def test_pending_action_other_user_or_revoked_role_returns_forbidden() -> None:
 # ---------------------------------------------------------------------------
 
 
+def _mint_jwt(*, user_id: int, role: str, email: str) -> str:
+    settings = get_settings()
+    exp = datetime.now(UTC) + timedelta(minutes=15)
+    payload: dict[str, Any] = {
+        "sub": str(user_id),
+        "role": role,
+        "department_id": 1,
+        "email": email,
+        "exp": int(exp.timestamp()),
+    }
+    return jwt.encode(payload, resolve_jwt_secret(settings), algorithm=settings.jwt_algorithm)
+
+
 def test_http_approve_endpoint_enforces_idempotence_and_ownership(client: TestClient) -> None:
     owner_ctx = _ctx("recruteur", user_id=401)
-    other_token = create_access_token(
-        subject="402",
-        role="recruteur",
-        extra_claims={"email": "other@doxa.dz"},
-    )
-    owner_token = create_access_token(
-        subject="401",
-        role="recruteur",
-        extra_claims={"email": "owner@doxa.dz"},
-    )
+    other_token = _mint_jwt(user_id=402, role="recruteur", email="other@doxa.dz")
+    owner_token = _mint_jwt(user_id=401, role="recruteur", email="owner@doxa.dz")
 
     with Session(get_engine()) as session:
         action = create_pending_action(
@@ -477,3 +485,22 @@ def test_http_approve_endpoint_enforces_idempotence_and_ownership(client: TestCl
         headers={"Authorization": f"Bearer {owner_token}"},
     )
     assert resp_conflict.status_code == 409
+
+    # Refus via HTTP -> HTTP 200 ANNULEE
+    with Session(get_engine()) as session:
+        reject_action = create_pending_action(
+            session,
+            context=owner_ctx,
+            thread_id=uuid4().hex,
+            tool_name="request_manager_opinion",
+            parametres={"candidature_ids": [101], "question": "Votre avis ?"},
+        )
+        reject_id = reject_action.id
+
+    resp_reject = client.post(
+        f"/api/assistant/actions/{reject_id}/approve",
+        json={"decision": "reject", "comment": "Non nécessaire"},
+        headers={"Authorization": f"Bearer {owner_token}"},
+    )
+    assert resp_reject.status_code == 200
+    assert resp_reject.json()["status"] == "ANNULEE"
