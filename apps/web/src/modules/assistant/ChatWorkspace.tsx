@@ -30,6 +30,8 @@ import {
 import { StatusBadge } from '@/shared/ui/StatusBadge';
 
 import { useAssistantChatMutation, useAssistantFeedbackMutation } from './api';
+import { A1GrillMeCard } from './cards/A1GrillMeCard';
+import { A8SynthesisCard } from './cards/A8SynthesisCard';
 import { openPanelFromDirective } from './panelBridge';
 import { JsonUiRenderer } from './renderer/JsonUiRenderer';
 import {
@@ -494,6 +496,22 @@ export function ChatWorkspace({
                     <p className="chat-message__content">{message.content}</p>
                   ) : null}
 
+                  {message.assistant === 'A1' && message.openPanel?.panel_id === 'demande_form' ? (
+                    <div className="ai-blocks-stack">
+                      <A1GrillMeCard directive={message.openPanel} userRole={user.role} />
+                    </div>
+                  ) : null}
+
+                  {message.assistant === 'A8' ? (
+                    <div className="ai-blocks-stack">
+                      <A8SynthesisCard
+                        content={message.content}
+                        directive={message.openPanel}
+                        userRole={user.role}
+                      />
+                    </div>
+                  ) : null}
+
                   {message.uiBlocks && message.uiBlocks.length > 0 ? (
                     <JsonUiRenderer
                       blocks={message.uiBlocks}
@@ -507,7 +525,11 @@ export function ChatWorkspace({
                     />
                   ) : null}
 
-                  {message.openPanel ? (
+                  {message.openPanel &&
+                  !(
+                    (message.assistant === 'A1' && message.openPanel.panel_id === 'demande_form') ||
+                    message.assistant === 'A8'
+                  ) ? (
                     <div className="chat-message__actions">
                       <button
                         type="button"

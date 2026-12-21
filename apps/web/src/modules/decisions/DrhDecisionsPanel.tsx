@@ -2,7 +2,7 @@ import { useMemo, useState } from 'react';
 
 import { type OffreStatus, useOffresQuery } from '@/modules/offres';
 import { ApiError } from '@/shared/api/http';
-import { CheckSquareIcon } from '@/shared/ui/Icons';
+import { CheckSquareIcon, ShieldIcon } from '@/shared/ui/Icons';
 import { EmptyState, ErrorState, LoadingState } from '@/shared/ui/StateViews';
 import { StatusBadge } from '@/shared/ui/StatusBadge';
 
@@ -23,9 +23,15 @@ const HISTORY_STATUSES: ReadonlySet<OffreStatus> = new Set([
 
 export interface DrhDecisionsPanelProps {
   initialOffreId?: number | null;
+  a8Summary?: string | null;
+  a8Points?: readonly string[];
 }
 
-export function DrhDecisionsPanel({ initialOffreId = null }: DrhDecisionsPanelProps) {
+export function DrhDecisionsPanel({
+  initialOffreId = null,
+  a8Summary = null,
+  a8Points = [],
+}: DrhDecisionsPanelProps) {
   const [activeTab, setActiveTab] = useState<DecisionTab>('pending');
   const [selectedId, setSelectedId] = useState<number | null>(initialOffreId);
 
@@ -68,6 +74,26 @@ export function DrhDecisionsPanel({ initialOffreId = null }: DrhDecisionsPanelPr
 
   return (
     <div className="drh-panel">
+      {a8Summary || a8Points.length > 0 ? (
+        <section
+          className="drh-callout drh-callout--info"
+          aria-label="Points de vigilance A8 issus du chat"
+        >
+          <div className="drh-callout__head">
+            <ShieldIcon size={15} />
+            <strong>Synthèse factuelle A8 · Points à vérifier (0 recommandation)</strong>
+          </div>
+          {a8Summary ? <p className="drh-callout__text">{a8Summary}</p> : null}
+          {a8Points.length > 0 ? (
+            <ul className="ai-approval__effects">
+              {a8Points.map((point, idx) => (
+                <li key={`a8-panel-pt-${String(idx)}`}>{point}</li>
+              ))}
+            </ul>
+          ) : null}
+        </section>
+      ) : null}
+
       <div className="drh-tabs" role="tablist" aria-label="Vue des décisions finales">
         <button
           type="button"

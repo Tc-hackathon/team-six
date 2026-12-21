@@ -6390,6 +6390,185 @@ textarea:focus-visible,
   color: var(--color-text-primary);
 }
 
+/* ==========================================================================
+   FE-09 — Bonus P1 (Cartes A1 Grill-me & A8 Synthèse DRH) + Polish 360px / AA
+   ========================================================================== */
+
+.ai-card--p1-a1 {
+  border-color: var(--status-info-border);
+  background: linear-gradient(180deg, rgba(29, 78, 216, 0.03) 0%, var(--color-bg-surface) 34%);
+}
+
+.ai-card--p1-a8 {
+  border-color: var(--status-success-border);
+  background: linear-gradient(180deg, rgba(21, 128, 61, 0.035) 0%, var(--color-bg-surface) 34%);
+}
+
+.ai-p1__section {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.ai-p1__criteria-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
+  gap: var(--space-2);
+}
+
+.ai-p1__criteria-col {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 6px;
+  padding: var(--space-2) var(--space-3);
+  border-radius: var(--radius-md);
+  border: 1px solid var(--color-border-subtle);
+  background: var(--color-bg-canvas);
+}
+
+.ai-p1__criteria-list {
+  margin: 0;
+  padding-left: 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  font-size: var(--text-xs);
+  color: var(--color-text-primary);
+}
+
+.ai-p1__divergence-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+.ai-p1__divergence-item {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 5px;
+  padding: var(--space-3);
+  border-radius: var(--radius-md);
+  border: 1px solid var(--color-border-subtle);
+  background: var(--color-bg-canvas);
+}
+
+.ai-p1__divergence-text {
+  margin: 0;
+  font-size: var(--text-sm);
+  color: var(--color-text-primary);
+  line-height: 1.45;
+}
+
+.drh-callout--info {
+  border-color: var(--status-info-border);
+  background: var(--status-info-bg);
+}
+
+/* Polish responsive mobile 360px -> tablette & accessibilité tactile AA */
+@media (max-width: 767px) {
+  .right-panel {
+    height: 100dvh;
+    max-height: 100dvh;
+  }
+
+  .right-panel__header {
+    padding: var(--space-3) var(--space-4);
+  }
+
+  .right-panel__body {
+    padding: var(--space-4) var(--space-3) var(--space-6);
+    -webkit-overflow-scrolling: touch;
+  }
+
+  .icon-btn {
+    min-width: 40px;
+    min-height: 40px;
+  }
+
+  .topbar {
+    padding: 0 var(--space-3);
+    gap: var(--space-2);
+  }
+
+  .topbar__context {
+    min-width: 0;
+    overflow: hidden;
+  }
+
+  .topbar__thread-title {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    max-width: 42vw;
+  }
+
+  .topbar__offer-context {
+    max-width: 100%;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .chat-workspace__inner {
+    padding: var(--space-4) var(--space-3);
+  }
+
+  .chat-composer-wrap {
+    padding: var(--space-2) var(--space-3) var(--space-3);
+  }
+
+  .chat-quick-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .ai-card {
+    padding: var(--space-3);
+  }
+
+  .ai-card__footer {
+    justify-content: stretch;
+  }
+
+  .ai-card__footer .btn {
+    width: 100%;
+  }
+
+  .ai-approval__actions,
+  .ai-feedback__correction,
+  .ai-alert__choices {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .eval-reco-grid,
+  .eval-slot-form__grid {
+    grid-template-columns: 1fr;
+  }
+
+  .eval-scale-group {
+    flex-wrap: wrap;
+  }
+}
+
+@media (max-width: 420px) {
+  .topbar__role-pill {
+    display: none;
+  }
+
+  .ai-p1__criteria-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .ai-runlog__trigger {
+    flex-direction: column;
+    align-items: flex-start;
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
   *,
   *::before,
