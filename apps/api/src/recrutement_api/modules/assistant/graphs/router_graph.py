@@ -602,8 +602,20 @@ def classify_intent_deterministic(
             panel_id="offre_detail" if offre_id is not None else None,
         )
 
-    # 4. Salutations ou continuation conversationnelle simple sans ambiguïté d'action
-    if any(k in norm for k in ("bonjour", "salut", "hello", "suite de la discussion", "aide")):
+    # 4. Salutations, vérifications de connectivité ou continuation simple sans ambiguïté d'action
+    if any(
+        k in norm
+        for k in (
+            "bonjour",
+            "salut",
+            "hello",
+            "suite de la discussion",
+            "aide",
+            "verification",
+            "interop",
+            "ping",
+        )
+    ):
         return IntentClassification(
             intention="ouvrir_panneau",
             confiance=0.75,
