@@ -516,7 +516,17 @@ def classify_intent_deterministic(
 
     elif role == "evaluateur":
         if any(
-            k in norm for k in ("indisponible", "indisponibilite", "absent", "desister", "conge")
+            k in norm
+            for k in (
+                "indisponible",
+                "indisponibilite",
+                "absent",
+                "desiste",
+                "desister",
+                "desistement",
+                "empechement",
+                "conge",
+            )
         ):
             return IntentClassification(
                 intention="declarer_indisponibilite",
@@ -559,6 +569,10 @@ def classify_intent_deterministic(
             for k in (
                 "grill-me",
                 "besoin de recruter",
+                "besoin d'un",
+                "besoin d'une",
+                "j'ai besoin d'",
+                "developpeur polyvalent",
                 "definir le besoin",
                 "preciser ma demande",
                 "formuler une demande",
