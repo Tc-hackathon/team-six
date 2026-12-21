@@ -44,6 +44,12 @@ python -c "import secrets; print(secrets.token_urlsafe(24))"
 | `POSTGRES_PORT` | Port exposé sur votre machine | `5432` (changez-le s'il est déjà pris, et dans `DATABASE_URL`) |
 | `DATABASE_URL` | URL utilisée par l'API et Alembic | reprend les quatre valeurs ci-dessus |
 | `DOCUMENTS_STORAGE_DIR` | Répertoire local des pièces jointes hors dossier public (utilisé par le pipeline d'ingestion RAG) | `./storage/documents` |
+| `JWT_SECRET` | Clé secrète HS256 pour signer les JWT d'accès (≥ 32 caractères, obligatoire en production ; générée par processus si vide en dev/test) | à générer avec `secrets.token_urlsafe(48)` |
+| `JWT_ACCESS_TOKEN_EXPIRE_MINUTES` | Durée de vie du JWT d'accès en minutes (max 60) | `15` |
+| `JWT_REFRESH_TOKEN_EXPIRE_DAYS` | Durée de vie du refresh token (cookie `HttpOnly`) en jours (max 30) | `7` |
+| `COOKIE_SECURE` | Drapeau `Secure` sur le cookie `refresh_token` | `true` |
+| `DEMO_MODE` | Active `/api/auth/demo-login` et `/api/auth/demo-personas` pour la démo jury (refusé en production) | `false` (`true` uniquement en démo locale) |
+| `CORS_ORIGINS` | Liste d'origines CORS autorisées (séparées par des virgules, `*` interdit) | `http://localhost:5173` |
 
 Aucune clé externe n'est nécessaire pour l'instant. La clé du fournisseur LLM arrivera avec la première phase IA.
 

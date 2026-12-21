@@ -1,7 +1,7 @@
 """Crée les tables RAG `document_chunks` (pgvector + tsvector) et `experience_extraite`.
 
 Revision ID: 20261221_ai02_rag
-Revises: 0001
+Revises: 20261221_be05_decisions
 Create Date: 2026-12-21
 """
 
@@ -13,7 +13,7 @@ from pgvector.sqlalchemy import Vector
 from sqlalchemy.dialects import postgresql
 
 revision: str = "20261221_ai02_rag"
-down_revision: str | None = "0001"
+down_revision: str | None = "20261221_be05_decisions"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 

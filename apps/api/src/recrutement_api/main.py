@@ -1,6 +1,7 @@
 """Point d'entrée ASGI : `uvicorn recrutement_api.main:app`."""
 
 from fastapi import FastAPI
+from fastapi.middleware.cors import CORSMiddleware
 
 from recrutement_api import __version__
 from recrutement_api.core.config import Settings, get_settings
@@ -27,6 +28,13 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     )
 
     register_error_handlers(app)
+    app.add_middleware(
+        CORSMiddleware,
+        allow_origins=settings.cors_origins_list,
+        allow_credentials=True,
+        allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
+        allow_headers=["Authorization", "Content-Type"],
+    )
     app.middleware("http")(add_security_headers)
     for router in ROUTERS:
         app.include_router(router, prefix=API_PREFIX)

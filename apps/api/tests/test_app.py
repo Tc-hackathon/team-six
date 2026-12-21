@@ -1,5 +1,7 @@
 """Exigences transverses : erreurs sans fuite, en-têtes de sécurité, docs fermées en prod."""
 
+import secrets
+
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
@@ -37,7 +39,11 @@ def test_unknown_route_returns_404_json(client: TestClient) -> None:
 
 
 def test_interactive_docs_are_disabled_in_production() -> None:
-    settings = Settings(app_env="production", database_url=get_settings().database_url)
+    settings = Settings(
+        app_env="production",
+        database_url=get_settings().database_url,
+        jwt_secret=secrets.token_urlsafe(48),
+    )
 
     with TestClient(create_app(settings)) as client:
         assert client.get("/api/docs").status_code == 404
