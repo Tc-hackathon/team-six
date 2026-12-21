@@ -3,7 +3,12 @@ import { useNavigate } from 'react-router';
 
 import { ROLE_LABELS, type User, useAuth } from '@/modules/auth';
 import { HealthStatus } from '@/modules/health';
-import { openPanel, setActiveOffreContext, usePanelState } from '@/shared/panelStore';
+import {
+  clearPendingChatPrompt,
+  openPanel,
+  setActiveOffreContext,
+  usePanelState,
+} from '@/shared/panelStore';
 import {
   ArrowRightIcon,
   BrandMarkIcon,
@@ -52,7 +57,7 @@ interface AuthenticatedShellProps {
 }
 
 function AuthenticatedShell({ user, isDemoMode, onLogout }: AuthenticatedShellProps) {
-  const { activePanel, activeOffreId, activeOffreTitle } = usePanelState();
+  const { activePanel, activeOffreId, activeOffreTitle, pendingChatPrompt } = usePanelState();
   const navigate = useNavigate();
 
   const [isSidebarCollapsed, setIsSidebarCollapsed] = useState(false);
@@ -60,7 +65,19 @@ function AuthenticatedShell({ user, isDemoMode, onLogout }: AuthenticatedShellPr
   const [threads, setThreads] = useState<ConversationThread[]>([]);
   const [activeThreadId, setActiveThreadId] = useState<string | null>(null);
   const [draft, setDraft] = useState('');
+  const [lastAppliedPrompt, setLastAppliedPrompt] = useState<string | null>(null);
   const messagesEndRef = useRef<HTMLDivElement>(null);
+
+  if (pendingChatPrompt !== null && pendingChatPrompt !== lastAppliedPrompt) {
+    setLastAppliedPrompt(pendingChatPrompt);
+    setDraft(pendingChatPrompt);
+  }
+
+  useEffect(() => {
+    if (pendingChatPrompt !== null) {
+      clearPendingChatPrompt();
+    }
+  }, [pendingChatPrompt]);
 
   const activeThread = useMemo(
     () => threads.find((thread) => thread.id === activeThreadId) ?? null,

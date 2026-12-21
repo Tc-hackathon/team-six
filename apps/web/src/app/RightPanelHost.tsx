@@ -16,6 +16,13 @@ import {
 } from '@/modules/demandes';
 import { DocumentViewerDrawer, parseDocumentViewerPayload } from '@/modules/documents';
 import {
+  AvailabilityWithdrawalPanel,
+  EvaluatorDirectoryPanel,
+  InternalEvaluatorPlanningPanel,
+  OperationalInterviewsPanel,
+} from '@/modules/entretiens';
+import { EvaluationGridDrawer } from '@/modules/evaluations';
+import {
   type CanalDiffusion,
   DrhStrategyReviewPanel,
   RecruiterOffersPanel,
@@ -172,6 +179,32 @@ function renderSpecializedPanel(panel: PanelDescriptor) {
         <SynthesisPanel
           key={panel.id}
           initialOffreId={readNumericPayload(panel.payload, ['offre_id', 'offreId'])}
+        />
+      );
+    case 'eval-interne-planning':
+      return (
+        <InternalEvaluatorPlanningPanel
+          key={panel.id}
+          initialOffreId={readNumericPayload(panel.payload, ['offre_id', 'offreId'])}
+        />
+      );
+    case 'eval-interne-affectations':
+      return <EvaluatorDirectoryPanel key={panel.id} />;
+    case 'eval-ope-entretiens':
+      return (
+        <OperationalInterviewsPanel
+          key={panel.id}
+          initialEntretienId={readNumericPayload(panel.payload, ['entretien_id', 'entretienId'])}
+        />
+      );
+    case 'eval-ope-disponibilites':
+      return <AvailabilityWithdrawalPanel key={panel.id} />;
+    case 'evaluation-grille':
+      return (
+        <EvaluationGridDrawer
+          key={panel.id}
+          entretienId={readNumericPayload(panel.payload, ['entretien_id', 'entretienId'])}
+          candidatureId={readNumericPayload(panel.payload, ['candidature_id', 'candidatureId'])}
         />
       );
     case 'document-viewer': {

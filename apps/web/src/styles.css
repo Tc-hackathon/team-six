@@ -5211,6 +5211,249 @@ textarea:focus-visible,
   gap: var(--space-3);
 }
 
+/* ==========================================================================
+   FE-07 — Panneaux Évaluateurs (Év. interne & Mehdi) : Planning, Questions IA & Grille
+   ========================================================================== */
+
+.eval-kpi-pill--danger {
+  background: var(--status-danger-bg);
+  border-color: var(--status-danger-border);
+  color: var(--status-danger-text);
+}
+
+.eval-plan-card {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  padding: 12px;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--color-border-subtle);
+  background: var(--color-bg-surface);
+}
+
+.eval-plan-card--alert {
+  border-color: var(--status-warning-border);
+  border-left: 3px solid var(--status-warning-dot);
+}
+
+.eval-badges-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.eval-flag-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 7px;
+  border-radius: var(--radius-pill);
+  font-size: 0.7rem;
+  font-weight: 700;
+}
+
+.eval-flag-pill--danger {
+  background: var(--status-danger-bg);
+  border: 1px solid var(--status-danger-border);
+  color: var(--status-danger-text);
+}
+
+.eval-note-quote {
+  margin: 0;
+  padding: 6px 9px;
+  border-left: 2px solid var(--status-warning-dot);
+  background: var(--status-warning-bg);
+  font-size: var(--text-xs);
+  color: var(--status-warning-text);
+}
+
+.eval-card-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: var(--space-2);
+  padding-top: 4px;
+}
+
+.eval-slots-mini {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.eval-questions-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+.eval-question-item {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 10px 12px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--color-border-subtle);
+  background: var(--color-bg-canvas);
+}
+
+.eval-question-item__head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.eval-question-item__text {
+  margin: 0;
+  font-size: var(--text-sm);
+  font-weight: 500;
+  color: var(--color-text-primary);
+}
+
+.eval-qcat-pill {
+  display: inline-flex;
+  padding: 2px 7px;
+  border-radius: var(--radius-pill);
+  font-size: 0.68rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+}
+
+.eval-qcat-pill--technique {
+  background: var(--status-info-bg);
+  color: var(--status-info-text);
+  border: 1px solid var(--status-info-border);
+}
+
+.eval-qcat-pill--raisonnement {
+  background: var(--color-accent-soft);
+  color: var(--color-accent-text);
+  border: 1px solid var(--color-accent-border);
+}
+
+.eval-qcat-pill--mise_en_situation {
+  background: var(--status-success-bg);
+  color: var(--status-success-text);
+  border: 1px solid var(--status-success-border);
+}
+
+.eval-abac-demo {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  padding: var(--space-3);
+  border-radius: var(--radius-md);
+  border: 1px dashed var(--color-border-strong);
+  background: var(--color-bg-canvas);
+}
+
+.eval-abac-demo__head {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: var(--text-xs);
+  color: var(--color-text-primary);
+}
+
+.eval-abac-demo__row {
+  display: flex;
+  gap: var(--space-2);
+  align-items: center;
+}
+
+.eval-abac-demo__row .drh-input {
+  max-width: 110px;
+}
+
+.eval-criterion-card {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  padding: var(--space-3);
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--color-border-subtle);
+  background: var(--color-bg-canvas);
+}
+
+.eval-criterion-card__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  font-size: var(--text-sm);
+}
+
+.eval-scale-group {
+  display: inline-flex;
+  gap: 4px;
+}
+
+.eval-scale-btn {
+  width: 34px;
+  height: 34px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--color-border-default);
+  background: var(--color-bg-surface);
+  color: var(--color-text-primary);
+  font-size: var(--text-sm);
+  font-weight: 700;
+  cursor: pointer;
+  transition:
+    background-color var(--transition-fast),
+    border-color var(--transition-fast);
+}
+
+.eval-scale-btn:hover:not(:disabled) {
+  background: var(--color-bg-surface-hover);
+  border-color: var(--color-accent);
+}
+
+.eval-scale-btn.is-selected {
+  background: var(--color-accent);
+  border-color: var(--color-accent);
+  color: var(--color-text-inverse);
+}
+
+.eval-reco-row {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 6px;
+}
+
+.eval-reco-btn {
+  padding: 8px 10px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--color-border-default);
+  background: var(--color-bg-surface);
+  color: var(--color-text-primary);
+  font-size: var(--text-xs);
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.eval-reco-btn--favorable.is-selected {
+  background: var(--status-success-bg);
+  border-color: var(--status-success-dot);
+  color: var(--status-success-text);
+}
+
+.eval-reco-btn--reserve.is-selected {
+  background: var(--status-warning-bg);
+  border-color: var(--status-warning-dot);
+  color: var(--status-warning-text);
+}
+
+.eval-reco-btn--defavorable.is-selected {
+  background: var(--status-danger-bg);
+  border-color: var(--status-danger-dot);
+  color: var(--status-danger-text);
+}
+
 @media (prefers-reduced-motion: reduce) {
   *,
   *::before,

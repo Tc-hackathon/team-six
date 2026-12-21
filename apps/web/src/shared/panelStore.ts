@@ -36,6 +36,7 @@ export interface PanelStoreState {
   width: number;
   activeOffreId: number | null;
   activeOffreTitle: string | null;
+  pendingChatPrompt: string | null;
 }
 
 export const PANEL_MIN_WIDTH = 340;
@@ -49,6 +50,7 @@ let state: PanelStoreState = {
   width: PANEL_DEFAULT_WIDTH,
   activeOffreId: null,
   activeOffreTitle: null,
+  pendingChatPrompt: null,
 };
 
 const listeners = new Set<Listener>();
@@ -105,13 +107,28 @@ export function setActiveOffreContext(offreId: number | null, offreTitle?: strin
   emitChange();
 }
 
+/** Pré-remplit le compositeur du fil Chat-Centric (ex. « Replanifier dans le chat » ou désistement). */
+export function prefillChatPrompt(prompt: string): void {
+  const cleaned = prompt.trim();
+  if (!cleaned) return;
+  state = { ...state, pendingChatPrompt: cleaned };
+  emitChange();
+}
+
+export function clearPendingChatPrompt(): void {
+  if (state.pendingChatPrompt === null) return;
+  state = { ...state, pendingChatPrompt: null };
+  emitChange();
+}
+
 /** Réinitialise complètement le store (changement de persona, déconnexion, tests). */
 export function resetPanel(): void {
   if (
     state.activePanel === null &&
     state.width === PANEL_DEFAULT_WIDTH &&
     state.activeOffreId === null &&
-    state.activeOffreTitle === null
+    state.activeOffreTitle === null &&
+    state.pendingChatPrompt === null
   ) {
     return;
   }
@@ -120,6 +137,7 @@ export function resetPanel(): void {
     width: PANEL_DEFAULT_WIDTH,
     activeOffreId: null,
     activeOffreTitle: null,
+    pendingChatPrompt: null,
   };
   emitChange();
 }
