@@ -125,6 +125,18 @@ class SaveInterviewQuestionsInput(BaseModel):
     )
 
 
+class DeclareUnavailabilityInput(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    date: str = Field(min_length=2, max_length=120, description="Date ou plage d'indisponibilité.")
+    motif: str = Field(min_length=3, max_length=1000, description="Motif du désistement.")
+    evaluateur_id: int | None = Field(default=None, gt=0, description="Évaluateur concerné.")
+    entretien_ids: list[int] | None = Field(
+        default=None,
+        max_length=50,
+        description="Identifiants des entretiens impactés.",
+    )
+
+
 # ---------------------------------------------------------------------------
 # Outils @tool (Type A — Action confirmée uniquement)
 # ---------------------------------------------------------------------------
@@ -272,6 +284,33 @@ def save_interview_questions(
     return safe_execute_tool("save_interview_questions", _run)
 
 
+@tool("declare_unavailability", args_schema=DeclareUnavailabilityInput)
+def declare_unavailability(
+    date: str,
+    motif: str,
+    config: RunnableConfig,
+    evaluateur_id: int | None = None,
+    entretien_ids: list[int] | None = None,
+) -> dict[str, Any]:
+    """Déclare une indisponibilité / désistement d'urgence après confirmation humaine."""
+
+    def _run() -> dict[str, Any]:
+        _assert_human_confirmation(config, "declare_unavailability")
+        ctx = extract_user_context(config)
+        assert_action_tool_allowed(ctx, "declare_unavailability")
+        adapter = resolve_tools_adapter(config)
+        return adapter.declare_unavailability(
+            ctx,
+            date=date,
+            motif=motif,
+            evaluateur_id=evaluateur_id,
+            entretien_ids=entretien_ids,
+            session=resolve_db_session(config),
+        )
+
+    return safe_execute_tool("declare_unavailability", _run)
+
+
 ACT_TOOLS_BY_NAME: dict[str, BaseTool] = {
     "transition_candidate": transition_candidate,
     "request_manager_opinion": request_manager_opinion,
@@ -279,6 +318,7 @@ ACT_TOOLS_BY_NAME: dict[str, BaseTool] = {
     "reschedule_interview": reschedule_interview,
     "cancel_interview": cancel_interview,
     "save_interview_questions": save_interview_questions,
+    "declare_unavailability": declare_unavailability,
 }
 
 ACT_TOOL_SCHEMAS: dict[str, type[BaseModel]] = {
@@ -288,6 +328,7 @@ ACT_TOOL_SCHEMAS: dict[str, type[BaseModel]] = {
     "reschedule_interview": RescheduleInterviewInput,
     "cancel_interview": CancelInterviewInput,
     "save_interview_questions": SaveInterviewQuestionsInput,
+    "declare_unavailability": DeclareUnavailabilityInput,
 }
 
 
