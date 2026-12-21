@@ -20,8 +20,10 @@ from recrutement_api.modules.offres.service import (
     get_canaux_historique,
     get_offre_audit_context,
     get_offre_criteres,
+    get_offre_current_version_id,
     list_active_offre_ids,
     list_cabinets,
+    list_offre_ids_by_demande_ids,
     list_recruteur_offre_ids,
     validate_strategy_payload,
 )
@@ -42,8 +44,10 @@ __all__ = [
     "get_canaux_historique",
     "get_offre_audit_context",
     "get_offre_criteres",
+    "get_offre_current_version_id",
     "list_active_offre_ids",
     "list_cabinets",
+    "list_offre_ids_by_demande_ids",
     "list_recruteur_offre_ids",
     "validate_strategy_payload",
 ]

@@ -1,6 +1,7 @@
 """Logique métier du module organisation : départements, évaluateurs et périmètre."""
 
 from collections import defaultdict
+from collections.abc import Sequence
 
 from fastapi import status
 from sqlalchemy import func
@@ -278,3 +279,34 @@ def get_user_perimetre(session: Session, user: AuthenticatedUser) -> PerimetreRe
         allowed_actions=list(ROLE_ACTIONS.get(user.role, ())),
         competences=competences,
     )
+
+
+def get_user_competence_levels(
+    session: Session,
+    user_ids: Sequence[int],
+) -> dict[int, dict[int, int]]:
+    """Retourne `{user_id: {competence_id: niveau}}` en une requête (utilisé par `entretiens`)."""
+    unique_ids = sorted(set(user_ids))
+    if not unique_ids:
+        return {}
+    rows = session.exec(
+        select(UserCompetence.user_id, UserCompetence.competence_id, UserCompetence.niveau).where(
+            col(UserCompetence.user_id).in_(unique_ids)
+        )
+    ).all()
+    levels: dict[int, dict[int, int]] = {uid: {} for uid in unique_ids}
+    for user_id, competence_id, niveau in rows:
+        levels.setdefault(user_id, {})[competence_id] = int(niveau)
+    return levels
+
+
+def list_existing_competence_ids(
+    session: Session,
+    competence_ids: Sequence[int],
+) -> set[int]:
+    """Retourne le sous-ensemble des `competence_id` existant dans le référentiel."""
+    unique_ids = sorted(set(competence_ids))
+    if not unique_ids:
+        return set()
+    rows = session.exec(select(Competence.id).where(col(Competence.id).in_(unique_ids))).all()
+    return {row for row in rows if row is not None}
