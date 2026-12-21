@@ -37,6 +37,18 @@ class Settings(BaseSettings):
     # Stockage sécurisé des documents (BE-07, toujours hors dossier public)
     document_storage_dir: str = ""
 
+    # Notifications Email SMTP / Mailpit (BE-09, canal candidat = email seul)
+    smtp_host: str = "127.0.0.1"
+    smtp_port: int = Field(default=1025, gt=0, le=65535)
+    smtp_user: str = ""
+    smtp_password: str = ""
+    smtp_use_tls: bool = False
+    smtp_use_ssl: bool = False
+    smtp_from_email: str = "recrutement@doxa.local"
+    smtp_from_name: str = "Doxa Recrutement"
+    smtp_timeout_seconds: float = Field(default=5.0, gt=0, le=30)
+    app_public_base_url: str = "http://localhost:5173"
+
     # CORS (liste d'origines séparées par des virgules ; wildcard interdit avec credentials)
     cors_origins: str = "http://localhost:5173"
 
@@ -67,6 +79,20 @@ class Settings(BaseSettings):
             raise ValueError(
                 "DOCUMENT_STORAGE_DIR ne doit jamais pointer vers un dossier public web."
             )
+
+        if self.smtp_use_tls and self.smtp_use_ssl:
+            raise ValueError(
+                "SMTP_USE_TLS et SMTP_USE_SSL ne peuvent pas être activés simultanément."
+            )
+
+        for field_name, value in (
+            ("SMTP_HOST", self.smtp_host),
+            ("SMTP_FROM_EMAIL", self.smtp_from_email),
+            ("SMTP_FROM_NAME", self.smtp_from_name),
+            ("APP_PUBLIC_BASE_URL", self.app_public_base_url),
+        ):
+            if "\r" in value or "\n" in value:
+                raise ValueError(f"{field_name} ne doit pas contenir de saut de ligne.")
 
         if not self.jwt_secret:
             if self.is_production:

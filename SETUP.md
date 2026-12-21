@@ -50,6 +50,16 @@ python -c "import secrets; print(secrets.token_urlsafe(24))"
 | `DEMO_MODE` | Active `/api/auth/demo-login` et `/api/auth/demo-personas` pour la démo jury (refusé en production) | `false` (`true` uniquement en démo locale) |
 | `CORS_ORIGINS` | Liste d'origines CORS autorisées (séparées par des virgules, `*` interdit) | `http://localhost:5173` |
 | `DOCUMENT_STORAGE_DIR` | Répertoire privé de stockage des CV/pièces (hors dossier public, noms UUID) | vide (`<racine>/var/documents` par défaut) |
+| `SMTP_HOST` | Hôte du serveur SMTP pour les notifications email (Mailpit en local) | `127.0.0.1` |
+| `SMTP_PORT` | Port SMTP (Mailpit écoute sur `1025`, UI web sur `8025`) | `1025` |
+| `SMTP_USER` | Identifiant SMTP (vide pour Mailpit local ; renseigné en production) | vide |
+| `SMTP_PASSWORD` | Mot de passe SMTP (vide pour Mailpit local ; secret en production) | vide |
+| `SMTP_USE_TLS` | Active `STARTTLS` sur la connexion SMTP (exclusif avec `SMTP_USE_SSL`) | `false` |
+| `SMTP_USE_SSL` | Active SMTPS (TLS implicite, port 465) | `false` |
+| `SMTP_FROM_EMAIL` | Adresse expéditrice des emails Doxa | `recrutement@doxa.local` |
+| `SMTP_FROM_NAME` | Nom affiché de l'expéditeur | `Doxa Recrutement` |
+| `SMTP_TIMEOUT_SECONDS` | Délai maximal d'envoi SMTP en secondes | `5` |
+| `APP_PUBLIC_BASE_URL` | URL publique du portail utilisée pour les liens directs dans les emails candidat | `http://localhost:5173` |
 
 Aucune clé externe n'est nécessaire pour l'instant. La clé du fournisseur LLM arrivera avec la première phase IA.
 

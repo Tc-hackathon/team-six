@@ -951,3 +951,25 @@ def get_criteres_competence_map(
         )
     ).all()
     return {crit_id: comp_id for crit_id, comp_id in rows if crit_id is not None}
+
+
+def get_fiche_version_numero_map(
+    session: Session,
+    fiche_version_ids: Sequence[int],
+) -> dict[int, int]:
+    """Associe chaque `fiche_versions.id` à son numéro de version (v1, v2…) en une requête."""
+    unique_ids = sorted(set(fiche_version_ids))
+    if not unique_ids:
+        return {}
+    rows = session.exec(
+        select(FicheVersion.id, FicheVersion.numero).where(col(FicheVersion.id).in_(unique_ids))
+    ).all()
+    return {fv_id: int(numero) for fv_id, numero in rows if fv_id is not None}
+
+
+def get_fiche_version_intitule(session: Session, fiche_version_id: int) -> str | None:
+    """Retourne l'intitulé d'une `fiche_version` (utilisé en repli pour les titres d'offre)."""
+    row = session.exec(
+        select(FicheVersion.intitule).where(FicheVersion.id == fiche_version_id)
+    ).first()
+    return str(row) if row is not None else None

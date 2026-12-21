@@ -52,9 +52,15 @@ class LoggingNotificationPort:
         )
 
 
-_DEFAULT_NOTIFICATION_PORT = LoggingNotificationPort()
+_DEFAULT_NOTIFICATION_PORT: NotificationPort = LoggingNotificationPort()
+
+
+def set_default_notification_port(port: NotificationPort) -> None:
+    """Enregistre l'adaptateur concret (SMTP / Mailpit — BE-09) sans import circulaire."""
+    global _DEFAULT_NOTIFICATION_PORT
+    _DEFAULT_NOTIFICATION_PORT = port
 
 
 def get_notification_port() -> NotificationPort:
-    """Dépendance FastAPI surchargeable dans les tests ou lors du branchement BE-10."""
+    """Dépendance FastAPI surchargeable dans les tests."""
     return _DEFAULT_NOTIFICATION_PORT
