@@ -910,9 +910,9 @@ def build_a7_scheduling_agent(
             ),
         }
 
-    def route_after_d3(state: EtatPlanning) -> Literal["v", "m", "escalade"]:
+    def route_after_d3(state: EtatPlanning) -> Literal["pr_v", "m", "escalade"]:
         if state.get("is_complete"):
-            return "v"
+            return "pr_v"
         if state.get("uncovered_skills"):
             return "escalade"
         if int(state.get("appels", 0)) >= MAX_TOOL_CALLS:
@@ -971,8 +971,8 @@ def build_a7_scheduling_agent(
             "run_log": logs,
         }
 
-    def node_v_human_validation(state: EtatPlanning, config: RunnableConfig) -> EtatPlanning:
-        """Nœud `v` (`interrupt()`) : soumet `schedule_table_card` + `approval_card`."""
+    def node_pr_v_prepare_validation(state: EtatPlanning, config: RunnableConfig) -> EtatPlanning:
+        """Prépare `action_en_attente` + cartes UI AVANT `interrupt()` (idempotent à la reprise)."""
         user_ctx = extract_user_context(config)
         offre_id = state["offre_id"]
         entries = [ScheduledInterview.model_validate(e) for e in state.get("planning", [])]
@@ -1040,24 +1040,28 @@ def build_a7_scheduling_agent(
             approval_card.model_dump(mode="json"),
             drawer.model_dump(mode="json"),
         ]
+        return {
+            "action_id": action_id,
+            "ui_blocks": ui_blocks,
+            "run_log": logs,
+        }
 
+    def node_v_human_validation(state: EtatPlanning, config: RunnableConfig) -> EtatPlanning:
+        """Nœud `v` (`interrupt()`) : pause humaine sans effet de bord à la reprise."""
         decision = interrupt(
             {
-                "action_id": action_id,
-                "offre_id": offre_id,
-                "entries": planning_payload,
-                "ui_blocks": ui_blocks,
-                "run_log": logs,
+                "action_id": state["action_id"],
+                "offre_id": state["offre_id"],
+                "entries": state.get("planning", []),
+                "ui_blocks": state.get("ui_blocks", []),
+                "run_log": state.get("run_log", []),
             }
         )
         approved = bool(decision.get("approved")) if isinstance(decision, dict) else False
         comment = decision.get("comment") if isinstance(decision, dict) else None
         return {
-            "action_id": action_id,
             "approved": approved,
             "comment": comment,
-            "ui_blocks": ui_blocks,
-            "run_log": logs,
         }
 
     def route_after_d4(state: EtatPlanning) -> Literal["p", "an"]:
@@ -1224,6 +1228,7 @@ def build_a7_scheduling_agent(
     graph.add_node("tn", node_tn_read_tool)
     graph.add_node("ds", node_ds_draft_schedule)
     graph.add_node("escalade", node_escalade)
+    graph.add_node("pr_v", node_pr_v_prepare_validation)
     graph.add_node("v", node_v_human_validation)
     graph.add_node("p", node_p_propose_schedule)
     graph.add_node("qs_sq", node_qs_sq_generate_questions)
@@ -1236,7 +1241,10 @@ def build_a7_scheduling_agent(
         "m", route_after_m, {"tn": "tn", "ds": "ds", "escalade": "escalade"}
     )
     graph.add_edge("tn", "m")
-    graph.add_conditional_edges("ds", route_after_d3, {"v": "v", "m": "m", "escalade": "escalade"})
+    graph.add_conditional_edges(
+        "ds", route_after_d3, {"pr_v": "pr_v", "m": "m", "escalade": "escalade"}
+    )
+    graph.add_edge("pr_v", "v")
     graph.add_conditional_edges("v", route_after_d4, {"p": "p", "an": "an"})
     graph.add_edge("p", "qs_sq")
     graph.add_edge("qs_sq", END)
