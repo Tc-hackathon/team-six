@@ -1,7 +1,7 @@
-"""Crée les tables RAG `document_chunks` (pgvector + tsvector) et `experience_extraite`.
+"""Crée les tables documents, document_chunks (pgvector + tsvector) et experience_extraite (BE-07).
 
-Revision ID: 20261221_ai02_rag
-Revises: 0001
+Revision ID: 0008
+Revises: 0007
 Create Date: 2026-12-21
 """
 
@@ -12,15 +12,66 @@ from alembic import op
 from pgvector.sqlalchemy import Vector
 from sqlalchemy.dialects import postgresql
 
-revision: str = "20261221_ai02_rag"
-down_revision: str | None = "0001"
+revision: str = "0008"
+down_revision: str | None = "0007"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
+MAX_DOCUMENT_SIZE_BYTES = 10 * 1024 * 1024
 EMBEDDING_DIMENSION = 1536
 
 
 def upgrade() -> None:
+    op.create_table(
+        "documents",
+        sa.Column("id", sa.BigInteger(), autoincrement=True, nullable=False),
+        sa.Column("candidature_id", sa.BigInteger(), nullable=False),
+        sa.Column("type", sa.String(length=32), nullable=False),
+        sa.Column("nom_fichier", sa.Text(), nullable=False),
+        sa.Column("chemin_stockage", sa.String(length=255), nullable=False),
+        sa.Column("mime", sa.String(length=128), nullable=False),
+        sa.Column("taille_octets", sa.Integer(), nullable=False),
+        sa.Column("sha256", sa.String(length=64), nullable=False),
+        sa.Column("texte_extrait", sa.Text(), nullable=True),
+        sa.Column("indexe_le", sa.DateTime(timezone=True), nullable=True),
+        sa.Column(
+            "created_at",
+            sa.DateTime(timezone=True),
+            server_default=sa.text("now()"),
+            nullable=False,
+        ),
+        sa.CheckConstraint(
+            "type IN ('cv', 'lettre', 'diplome', 'certificat', 'autre')",
+            name="ck_documents_type",
+        ),
+        sa.CheckConstraint(
+            "mime IN ("
+            "'application/pdf', "
+            "'application/vnd.openxmlformats-officedocument.wordprocessingml.document', "
+            "'image/png', "
+            "'image/jpeg'"
+            ")",
+            name="ck_documents_mime",
+        ),
+        sa.CheckConstraint(
+            f"taille_octets > 0 AND taille_octets <= {MAX_DOCUMENT_SIZE_BYTES}",
+            name="ck_documents_taille_octets_range",
+        ),
+        sa.CheckConstraint("char_length(sha256) = 64", name="ck_documents_sha256_len"),
+        sa.ForeignKeyConstraint(
+            ["candidature_id"],
+            ["candidatures.id"],
+            name="fk_documents_candidature_id",
+            ondelete="CASCADE",
+        ),
+        sa.PrimaryKeyConstraint("id"),
+        sa.UniqueConstraint("chemin_stockage", name="uq_documents_chemin_stockage"),
+    )
+    op.create_index("ix_documents_candidature_id", "documents", ["candidature_id"])
+    op.create_index("ix_documents_type", "documents", ["type"])
+    op.create_index("ix_documents_sha256", "documents", ["sha256"])
+    op.create_index("ix_documents_candidature_type", "documents", ["candidature_id", "type"])
+
     op.create_table(
         "document_chunks",
         sa.Column("id", sa.BigInteger(), autoincrement=True, nullable=False),
@@ -45,6 +96,18 @@ def upgrade() -> None:
             sa.DateTime(timezone=True),
             server_default=sa.text("now()"),
             nullable=False,
+        ),
+        sa.ForeignKeyConstraint(
+            ["document_id"],
+            ["documents.id"],
+            name="fk_document_chunks_document_id",
+            ondelete="CASCADE",
+        ),
+        sa.ForeignKeyConstraint(
+            ["candidature_id"],
+            ["candidatures.id"],
+            name="fk_document_chunks_candidature_id",
+            ondelete="CASCADE",
         ),
         sa.PrimaryKeyConstraint("id"),
     )
@@ -75,7 +138,7 @@ def upgrade() -> None:
     op.create_table(
         "experience_extraite",
         sa.Column("id", sa.BigInteger(), autoincrement=True, nullable=False),
-        sa.Column("document_id", sa.BigInteger(), nullable=False),
+        sa.Column("document_id", sa.BigInteger(), nullable=True),
         sa.Column("candidature_id", sa.BigInteger(), nullable=False),
         sa.Column("chunk_id", sa.BigInteger(), nullable=True),
         sa.Column("type", sa.String(length=32), nullable=False),
@@ -111,6 +174,18 @@ def upgrade() -> None:
         sa.CheckConstraint(
             "duree_mois IS NULL OR duree_mois >= 0",
             name="ck_experience_extraite_duree_mois_non_negative",
+        ),
+        sa.ForeignKeyConstraint(
+            ["document_id"],
+            ["documents.id"],
+            name="fk_experience_extraite_document_id",
+            ondelete="CASCADE",
+        ),
+        sa.ForeignKeyConstraint(
+            ["candidature_id"],
+            ["candidatures.id"],
+            name="fk_experience_extraite_candidature_id",
+            ondelete="CASCADE",
         ),
         sa.ForeignKeyConstraint(
             ["chunk_id"],
@@ -155,3 +230,9 @@ def downgrade() -> None:
     op.drop_index("ix_document_chunks_offre_id", table_name="document_chunks")
     op.drop_index("ix_document_chunks_document_id", table_name="document_chunks")
     op.drop_table("document_chunks")
+
+    op.drop_index("ix_documents_candidature_type", table_name="documents")
+    op.drop_index("ix_documents_sha256", table_name="documents")
+    op.drop_index("ix_documents_type", table_name="documents")
+    op.drop_index("ix_documents_candidature_id", table_name="documents")
+    op.drop_table("documents")

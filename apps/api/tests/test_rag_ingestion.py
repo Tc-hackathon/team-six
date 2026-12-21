@@ -601,10 +601,12 @@ def test_extractor_sanitizes_prompt_injection_and_retries_once_on_validation_err
 
 @pytest.fixture
 def db_session() -> Iterator[Session]:
-    """Session PostgreSQL réelle nettoyant les IDs de test avant et après exécution."""
+    """Session PostgreSQL réelle avec parents FK (`candidats`/`candidatures`/`documents`)."""
     test_doc_ids = (910001, 910002, 910003, 910004)
-    engine = get_engine()
-    with Session(engine) as session:
+    test_cand_ids = (501, 502, 503, 504, 701)
+    test_candidat_ids = (910501, 910502, 910503, 910504, 910701)
+
+    def _cleanup(session: Session) -> None:
         session.execute(
             delete(ExperienceExtraite).where(
                 ExperienceExtraite.document_id.in_(test_doc_ids)  # type: ignore[union-attr]
@@ -615,22 +617,75 @@ def db_session() -> Iterator[Session]:
                 DocumentChunk.document_id.in_(test_doc_ids)  # type: ignore[union-attr]
             )
         )
+        session.execute(
+            text("DELETE FROM documents WHERE id = ANY(:ids)"),
+            {"ids": list(test_doc_ids)},
+        )
+        session.execute(
+            text("DELETE FROM candidatures WHERE id = ANY(:ids)"),
+            {"ids": list(test_cand_ids)},
+        )
+        session.execute(
+            text("DELETE FROM candidats WHERE id = ANY(:ids)"),
+            {"ids": list(test_candidat_ids)},
+        )
+        session.commit()
+
+    engine = get_engine()
+    with Session(engine) as session:
+        _cleanup(session)
+        # Insère les parents requis par les contraintes FK de migration 0008 (BE-07).
+        for candidat_id, cand_id, doc_id, canal in (
+            (910501, 501, 910001, "RESEAU_PRO"),
+            (910502, 502, 910002, "PLATEFORME"),
+            (910503, 503, 910003, "CABINET"),
+            (910504, 504, 910004, "INTERNE"),
+        ):
+            session.execute(
+                text(
+                    """
+                    INSERT INTO candidats (id, email, nom, prenom)
+                    VALUES (:cid, :email, 'Test', 'RAG')
+                    """
+                ),
+                {"cid": candidat_id, "email": f"rag.test.{candidat_id}@example.test"},
+            )
+            session.execute(
+                text(
+                    """
+                    INSERT INTO candidatures (id, candidat_id, offre_id, canal_source, statut)
+                    VALUES (:cand_id, :cid, 42, :canal, 'RECUE')
+                    """
+                ),
+                {"cand_id": cand_id, "cid": candidat_id, "canal": canal},
+            )
+            session.execute(
+                text(
+                    """
+                    INSERT INTO documents (
+                        id, candidature_id, type, nom_fichier, chemin_stockage,
+                        mime, taille_octets, sha256
+                    )
+                    VALUES (
+                        :doc_id, :cand_id, 'cv', :fname, :storage_key,
+                        'application/pdf', 128, :sha
+                    )
+                    """
+                ),
+                {
+                    "doc_id": doc_id,
+                    "cand_id": cand_id,
+                    "fname": f"rag_test_{doc_id}.pdf",
+                    "storage_key": f"aa/bb/{doc_id:032d}.pdf",
+                    "sha": f"{doc_id:064d}",
+                },
+            )
         session.commit()
         try:
             yield session
         finally:
             session.rollback()
-            session.execute(
-                delete(ExperienceExtraite).where(
-                    ExperienceExtraite.document_id.in_(test_doc_ids)  # type: ignore[union-attr]
-                )
-            )
-            session.execute(
-                delete(DocumentChunk).where(
-                    DocumentChunk.document_id.in_(test_doc_ids)  # type: ignore[union-attr]
-                )
-            )
-            session.commit()
+            _cleanup(session)
 
 
 def test_index_document_persists_pgvector_tsvector_experiences_and_is_idempotent(
@@ -917,62 +972,60 @@ def test_sql_document_store_integrates_with_documents_and_candidatures_tables(
     db_session: Session,
     tmp_path: Path,
 ) -> None:
-    """Vérifie le contrat SQL `SqlDocumentStore` avec les tables temporaires BE-06 / BE-07."""
-    pdf_path = tmp_path / "seed_cv.pdf"
-    pdf_path.write_bytes(
-        _build_unicode_pdf(
+    """Vérifie le contrat SQL `SqlDocumentStore` sur les vraies tables BE-06 / BE-07."""
+    pdf_bytes = _build_unicode_pdf(
+        [
             [
-                [
-                    "COMPÉTENCES",
-                    "Power BI, SQL, Python",
-                ]
+                "COMPÉTENCES",
+                "Power BI, SQL, Python",
             ]
-        )
+        ]
     )
+    pdf_path = tmp_path / "seed_cv.pdf"
+    pdf_path.write_bytes(pdf_bytes)
 
+    # Remplace la ligne 910004 par une candidature dédiée (offre 88, canal CABINET) pointant
+    # vers le vrai PDF sur disque et `indexe_le IS NULL`.
     conn = db_session.connection()
+    conn.execute(text("DELETE FROM documents WHERE id = 910004"))
     conn.execute(
         text(
             """
-            CREATE TEMP TABLE candidatures (
-                id BIGINT PRIMARY KEY,
-                offre_id BIGINT NOT NULL,
-                canal_source TEXT NOT NULL
-            ) ON COMMIT DROP
+            INSERT INTO candidats (id, email, nom, prenom)
+            VALUES (910701, 'rag.sqlstore.701@example.test', 'Store', 'SQL')
             """
         )
     )
     conn.execute(
         text(
             """
-            CREATE TEMP TABLE documents (
-                id BIGINT PRIMARY KEY,
-                candidature_id BIGINT NOT NULL,
-                type TEXT NOT NULL,
-                nom_fichier TEXT NOT NULL,
-                chemin_stockage TEXT NOT NULL,
-                mime TEXT NOT NULL,
-                texte_extrait TEXT,
-                indexe_le TIMESTAMPTZ
-            ) ON COMMIT DROP
+            INSERT INTO candidatures (id, candidat_id, offre_id, canal_source, statut)
+            VALUES (701, 910701, 88, 'CABINET', 'RECUE')
             """
         )
     )
     conn.execute(
-        text("INSERT INTO candidatures (id, offre_id, canal_source) VALUES (701, 88, 'CABINET')")
-    )
-    conn.execute(
         text(
             """
-            INSERT INTO documents (id, candidature_id, type, nom_fichier, chemin_stockage, mime)
-            VALUES (910004, 701, 'cv', 'seed_cv.pdf', :path, 'application/pdf')
+            INSERT INTO documents (
+                id, candidature_id, type, nom_fichier, chemin_stockage,
+                mime, taille_octets, sha256, indexe_le
+            )
+            VALUES (
+                910004, 701, 'cv', 'seed_cv.pdf', :path,
+                'application/pdf', :size, :sha, NULL
+            )
             """
         ),
-        {"path": str(pdf_path)},
+        {
+            "path": str(pdf_path),
+            "size": len(pdf_bytes),
+            "sha": "b" * 64,
+        },
     )
 
     sql_store = SqlDocumentStore()
-    assert sql_store.list_pending_document_ids(db_session) == [910004]
+    assert 910004 in sql_store.list_pending_document_ids(db_session)
 
     result = index_document(
         db_session,
@@ -985,4 +1038,4 @@ def test_sql_document_store_integrates_with_documents_and_candidatures_tables(
     assert result.offre_id == 88
     assert result.candidature_id == 701
     assert result.canal_source == "CABINET"
-    assert sql_store.list_pending_document_ids(db_session) == []
+    assert 910004 not in sql_store.list_pending_document_ids(db_session)
