@@ -7,11 +7,17 @@ import {
 
 import { AuditTimelinePanel } from '@/modules/audit';
 import { DrhDecisionsPanel } from '@/modules/decisions';
-import { DrhReviewPanel } from '@/modules/demandes';
+import {
+  DrhReviewPanel,
+  ManagerDecisionsPanel,
+  ManagerDemandeDrawer,
+  ManagerDemandesPanel,
+} from '@/modules/demandes';
 import { DrhStrategyReviewPanel } from '@/modules/offres';
 import {
   PANEL_MAX_WIDTH,
   PANEL_MIN_WIDTH,
+  type PanelDescriptor,
   closePanel,
   setPanelWidth,
   usePanelState,
@@ -50,6 +56,49 @@ function formatPayloadValue(value: unknown): string {
     return JSON.stringify(value);
   } catch {
     return 'Valeur complexe';
+  }
+}
+
+function renderSpecializedPanel(panel: PanelDescriptor) {
+  switch (panel.kind) {
+    case 'manager-demandes':
+    case 'demande-detail':
+      return <ManagerDemandesPanel key={panel.id} initialPayload={panel.payload} />;
+    case 'manager-nouvelle-demande':
+      return <ManagerDemandeDrawer key={panel.id} initialPayload={panel.payload} />;
+    case 'manager-decisions':
+      return <ManagerDecisionsPanel key={panel.id} initialPayload={panel.payload} />;
+    case 'drh-demandes':
+      return (
+        <DrhReviewPanel
+          key={panel.id}
+          initialDemandeId={readNumericPayload(panel.payload, ['demande_id', 'demandeId'])}
+        />
+      );
+    case 'drh-strategies':
+      return (
+        <DrhStrategyReviewPanel
+          key={panel.id}
+          initialOffreId={readNumericPayload(panel.payload, ['offre_id', 'offreId'])}
+        />
+      );
+    case 'drh-decisions':
+      return (
+        <DrhDecisionsPanel
+          key={panel.id}
+          initialOffreId={readNumericPayload(panel.payload, ['offre_id', 'offreId'])}
+        />
+      );
+    case 'drh-audit':
+      return (
+        <AuditTimelinePanel
+          key={panel.id}
+          initialDemandeId={readNumericPayload(panel.payload, ['demande_id', 'demandeId'])}
+          initialOffreId={readNumericPayload(panel.payload, ['offre_id', 'offreId'])}
+        />
+      );
+    default:
+      return null;
   }
 }
 
@@ -102,6 +151,7 @@ export function RightPanelHost() {
 
   const meta = getPanelMetaByKind(activePanel.kind);
   const PanelIcon = meta?.icon ?? PanelRightIcon;
+  const specializedContent = renderSpecializedPanel(activePanel);
   const payloadEntries = activePanel.payload ? Object.entries(activePanel.payload) : [];
 
   function handleResizeStart(event: ReactPointerEvent<HTMLDivElement>) {
@@ -166,27 +216,8 @@ export function RightPanelHost() {
       </header>
 
       <div className="right-panel__body">
-        {activePanel.kind === 'drh-demandes' ? (
-          <DrhReviewPanel
-            key={activePanel.id}
-            initialDemandeId={readNumericPayload(activePanel.payload, ['demande_id', 'demandeId'])}
-          />
-        ) : activePanel.kind === 'drh-strategies' ? (
-          <DrhStrategyReviewPanel
-            key={activePanel.id}
-            initialOffreId={readNumericPayload(activePanel.payload, ['offre_id', 'offreId'])}
-          />
-        ) : activePanel.kind === 'drh-decisions' ? (
-          <DrhDecisionsPanel
-            key={activePanel.id}
-            initialOffreId={readNumericPayload(activePanel.payload, ['offre_id', 'offreId'])}
-          />
-        ) : activePanel.kind === 'drh-audit' ? (
-          <AuditTimelinePanel
-            key={activePanel.id}
-            initialDemandeId={readNumericPayload(activePanel.payload, ['demande_id', 'demandeId'])}
-            initialOffreId={readNumericPayload(activePanel.payload, ['offre_id', 'offreId'])}
-          />
+        {specializedContent ? (
+          specializedContent
         ) : (
           <>
             {payloadEntries.length > 0 ? (
