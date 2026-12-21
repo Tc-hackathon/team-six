@@ -163,6 +163,17 @@ class BackendToolsAdapter(Protocol):
         session: Session | None = None,
     ) -> dict[str, Any]: ...
 
+    def declare_unavailability(
+        self,
+        context: AgentUserContext,
+        *,
+        date: str,
+        motif: str,
+        evaluateur_id: int | None = None,
+        entretien_ids: list[int] | None = None,
+        session: Session | None = None,
+    ) -> dict[str, Any]: ...
+
 
 @dataclass
 class InMemoryStubToolsAdapter:
@@ -484,6 +495,36 @@ class InMemoryStubToolsAdapter:
             "entretien_id": entretien_id,
             "questions_count": len(questions),
             "statut": "BROUILLON_ENREGISTRE",
+        }
+
+    def declare_unavailability(
+        self,
+        context: AgentUserContext,
+        *,
+        date: str,
+        motif: str,
+        evaluateur_id: int | None = None,
+        entretien_ids: list[int] | None = None,
+        session: Session | None = None,
+    ) -> dict[str, Any]:
+        self._maybe_fail("declare_unavailability")
+        target_eval = evaluateur_id or context.user_id
+        ids = list(entretien_ids or [])
+        record = {
+            "tool": "declare_unavailability",
+            "evaluateur_id": target_eval,
+            "date": date,
+            "motif": motif,
+            "entretien_ids": ids,
+            "actor_id": context.user_id,
+        }
+        self.executed_actions.append(record)
+        return {
+            "evaluateur_id": target_eval,
+            "date": date,
+            "motif": motif,
+            "entretiens_impactes": ids,
+            "statut": "REPORT_A_TRAITER",
         }
 
 
