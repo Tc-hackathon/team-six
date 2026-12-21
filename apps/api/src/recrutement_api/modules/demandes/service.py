@@ -935,3 +935,19 @@ def filter_non_refused_demande_ids(session: Session, demande_ids: Sequence[int])
         )
     ).all()
     return {row for row in rows if row is not None}
+
+
+def get_criteres_competence_map(
+    session: Session,
+    critere_ids: Sequence[int],
+) -> dict[int, int | None]:
+    """Associe chaque `demande_criteria.id` à son `competence_id` en une seule requête (RG-19)."""
+    unique_ids = sorted(set(critere_ids))
+    if not unique_ids:
+        return {}
+    rows = session.exec(
+        select(DemandeCritere.id, DemandeCritere.competence_id).where(
+            col(DemandeCritere.id).in_(unique_ids)
+        )
+    ).all()
+    return {crit_id: comp_id for crit_id, comp_id in rows if crit_id is not None}

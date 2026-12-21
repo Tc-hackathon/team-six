@@ -933,3 +933,81 @@ def list_candidature_ids_by_scope(
 
     rows = session.exec(stmt.order_by(asc(_col(Candidature.id)))).all()
     return [int(row) for row in rows if row is not None]
+
+
+@dataclass(frozen=True, slots=True)
+class CandidatureInterviewContext:
+    """Contexte complet d'une candidature pour la planification d'entretien (BE-08)."""
+
+    id: int
+    offre_id: int
+    candidat_id: int
+    candidat_user_id: int | None
+    candidat_email: str
+    candidat_nom: str
+    candidat_prenom: str
+    statut: StatutCandidature
+
+
+def get_candidature_interview_context(
+    session: Session,
+    candidature_id: int,
+) -> CandidatureInterviewContext | None:
+    """Retourne les informations candidat + offre d'une candidature sans exposer son ORM."""
+    row = session.exec(
+        select(Candidature, Candidat)
+        .join(Candidat, _col(Candidat.id) == _col(Candidature.candidat_id))
+        .where(_col(Candidature.id) == candidature_id)
+    ).first()
+    if row is None:
+        return None
+    cand, candidat = row
+    return CandidatureInterviewContext(
+        id=_require_id(cand.id),
+        offre_id=cand.offre_id,
+        candidat_id=_require_id(candidat.id),
+        candidat_user_id=candidat.user_id,
+        candidat_email=candidat.email,
+        candidat_nom=candidat.nom,
+        candidat_prenom=candidat.prenom,
+        statut=StatutCandidature(cand.statut),
+    )
+
+
+def sync_candidature_status_from_entretien(
+    session: Session,
+    *,
+    candidature_id: int,
+    target_status: StatutCandidature,
+    actor_id: int | None,
+    commentaire: str | None = None,
+    via_ia: bool = False,
+) -> tuple[StatutCandidature, StatutCandidature] | None:
+    """Synchronise le statut d'une candidature depuis `entretiens` dans la transaction courante.
+
+    N'effectue aucun `commit()` (uniquement `flush()`) afin de garantir l'atomicité métier.
+    """
+    candidature = session.get(Candidature, candidature_id)
+    if candidature is None:
+        return None
+
+    current_status = StatutCandidature(candidature.statut)
+    if current_status == target_status:
+        return None
+    if target_status not in ALLOWED_TRANSITIONS[current_status]:
+        return None
+
+    candidature.statut = target_status.value
+    transition = CandidatureTransition(
+        candidature_id=candidature_id,
+        de=current_status.value,
+        vers=target_status.value,
+        motif_id=None,
+        commentaire=commentaire.strip() if commentaire and commentaire.strip() else None,
+        actor_id=actor_id,
+        via_ia=via_ia,
+    )
+    session.add(candidature)
+    session.add(transition)
+    session.flush()
+    return current_status, target_status

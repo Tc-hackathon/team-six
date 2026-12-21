@@ -1091,3 +1091,27 @@ def get_offre_audit_context(session: Session, offre_id: int) -> tuple[int | None
     if row is None:
         return None, None
     return row[0], row[1]
+
+
+def get_offre_current_version_id(session: Session, offre_id: int) -> int | None:
+    """Retourne l'`offre_versions.id` actif d'une offre (ou `fiche_version_id` en repli)."""
+    offre = session.get(Offre, offre_id)
+    if offre is None:
+        return None
+    version_id = session.exec(
+        select(OffreVersion.id).where(
+            OffreVersion.offre_id == offre_id,
+            OffreVersion.numero == offre.version_courante,
+        )
+    ).first()
+    if version_id is not None:
+        return int(version_id)
+    return offre.fiche_version_id
+
+
+def list_offre_ids_by_demande_ids(session: Session, demande_ids: Sequence[int]) -> list[int]:
+    """Retourne les identifiants d'offres rattachées à une liste de demandes (scope ABAC)."""
+    if not demande_ids:
+        return []
+    rows = session.exec(select(Offre.id).where(col(Offre.demande_id).in_(demande_ids))).all()
+    return sorted(row for row in rows if row is not None)

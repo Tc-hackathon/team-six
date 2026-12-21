@@ -14,6 +14,7 @@ from recrutement_api.modules.demandes.schemas import (
 from recrutement_api.modules.demandes.service import (
     compute_rank_weights,
     filter_non_refused_demande_ids,
+    get_criteres_competence_map,
     get_demande_snapshot,
     get_fiche_version_criteres,
     list_demande_ids_by_department,
@@ -31,6 +32,7 @@ __all__ = [
     "ModeVerification",
     "compute_rank_weights",
     "filter_non_refused_demande_ids",
+    "get_criteres_competence_map",
     "get_demande_snapshot",
     "get_fiche_version_criteres",
     "list_demande_ids_by_department",
