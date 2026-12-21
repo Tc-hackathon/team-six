@@ -1,0 +1,31 @@
+/* Styles de base provisoires : le système visuel vient du binôme UI/UX. */
+:root {
+  font-family: system-ui, sans-serif;
+  color: #1c1c1c;
+  background: #fafafa;
+}
+
+body {
+  margin: 0;
+}
+
+.shell__header {
+  padding: 16px 24px;
+  font-weight: 600;
+  border-bottom: 1px solid #e2e2e2;
+}
+
+.page {
+  max-width: 960px;
+  margin: 0 auto;
+  padding: 24px;
+}
+
+[data-state='ok'] {
+  color: #1d6b38;
+}
+
+[data-state='degraded'],
+[data-state='error'] {
+  color: #a3261b;
+}
