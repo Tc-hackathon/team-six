@@ -220,7 +220,9 @@ def _create_version_records(
         langues_json=[lang.model_dump(mode="json") for lang in payload.langues],
         date_souhaitee=payload.date_souhaitee,
         type_contrat=payload.type_contrat,
-        locked_at=locked_at,
+        # Toujours insérer déverrouillé afin que le trigger sur `demande_criteria`
+        # autorise l'insertion atomique des critères avant le verrouillage final.
+        locked_at=None,
         author_id=author_id,
         created_at=utcnow(),
     )
@@ -242,6 +244,10 @@ def _create_version_records(
             )
         )
     session.flush()
+    if locked_at is not None:
+        version.locked_at = locked_at
+        session.add(version)
+        session.flush()
     return version
 
 
