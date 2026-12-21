@@ -1,0 +1,653 @@
+"""Assistant A1 · Grill-me de la demande Manager (Piste 1 / P1, AI-10 #30).
+
+Implémente la Fiche A1 de `architecture-agentique.md` et `cahier_des_charges_solution.md` (§3.6) :
+- Part d'un besoin vague du Manager (ex. « développeur polyvalent ») + `get_department_profile`
+  + `search_job_profiles` (3 fiches validées proches).
+- Extrait `DemandePartielle` sans jamais inventer de critère obligatoire.
+- Valide et challenge en **code déterministe** :
+  - Expérience >= 3 ans en INDISPENSABLE -> alerte de sur-exigence (cas Nassim).
+  - Outil interne / propriétaire en INDISPENSABLE -> proposition de reclasser en FORMABLE.
+  - Intitulé vague (« polyvalent ») -> séparation cœur métier (`INDISPENSABLE`) vs `FORMABLE`.
+  - Somme des postes par lieu == `nb_postes`.
+- Retourne `open_panel: { panel_id: "demande_form", params: draft }` pour que le Manager ajuste
+  et valide dans son tiroir. **Ne soumet JAMAIS automatiquement.**
+"""
+
+from __future__ import annotations
+
+import re
+import time
+import unicodedata
+from datetime import UTC, datetime
+from typing import Any, Literal, Protocol, TypedDict
+from uuid import uuid4
+
+from langchain_core.messages import BaseMessage, HumanMessage, SystemMessage
+from langchain_core.runnables import RunnableConfig
+from langgraph.graph import END, START, StateGraph
+from pydantic import BaseModel, ConfigDict, Field, ValidationError
+from sqlmodel import Session
+
+from recrutement_api.modules.assistant.context import (
+    ROLE_CAPABILITIES_HINT,
+    AgentUserContext,
+    extract_user_context,
+)
+from recrutement_api.modules.assistant.guards import delimit_untrusted_data
+from recrutement_api.modules.assistant.logging_service import record_run_step
+from recrutement_api.modules.assistant.rag.extractor import StructuredChatModel
+from recrutement_api.modules.assistant.schemas import (
+    AssistantStatus,
+    OpenPanelDirective,
+    PanelParamValue,
+    RunLogDrawerBlock,
+    RunLogDrawerProps,
+    RunLogEntry,
+    StatusAlertCardBlock,
+    StatusAlertCardProps,
+)
+
+A1_ALLOWED_ROLES: frozenset[str] = frozenset({"manager", "drh"})
+_WHITESPACE_RE = re.compile(r"\s+")
+_EXP_YEARS_RE = re.compile(r"(\d+)\s*ans?", re.IGNORECASE)
+_INTERNAL_TOOL_KEYWORDS: tuple[str, ...] = (
+    "outil interne",
+    "erp maison",
+    "crm interne",
+    "progiciel interne",
+    "doxa interne",
+)
+
+
+# ---------------------------------------------------------------------------
+# Modèles Pydantic : profil département, DemandePartielle & résultat A1
+# ---------------------------------------------------------------------------
+
+
+class DepartmentProfile(BaseModel):
+    """Retour de `get_department_profile` (critères par défaut, langues, outils)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    department_id: int = Field(gt=0)
+    nom: str = Field(min_length=1, max_length=160)
+    criteres_defaut: list[str] = Field(default_factory=list)
+    langues_defaut: list[str] = Field(default_factory=lambda: ["Français"])
+    outils_courants: list[str] = Field(default_factory=list)
+    lieux_defaut: list[str] = Field(default_factory=lambda: ["Alger"])
+
+
+class JobProfileExample(BaseModel):
+    """Fiche validée proche retournée par `search_job_profiles`."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    demande_id: int = Field(gt=0)
+    intitule: str = Field(min_length=1, max_length=200)
+    missions_exemples: list[str] = Field(default_factory=list)
+    criteres_indispensables: list[str] = Field(default_factory=list)
+    criteres_formables: list[str] = Field(default_factory=list)
+
+
+class CritereDemandeDraft(BaseModel):
+    """Critère classé `INDISPENSABLE`, `IMPORTANT` ou `FORMABLE`."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    libelle: str = Field(min_length=1, max_length=200)
+    niveau: Literal["INDISPENSABLE", "IMPORTANT", "FORMABLE"] = "IMPORTANT"
+
+
+class DemandePartielle(BaseModel):
+    """Brouillon progressif de demande (jamais soumis automatiquement)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    intitule: str | None = Field(default=None, max_length=200)
+    cause: Literal["CREATION", "REMPLACEMENT", "SURCROIT"] | None = None
+    nb_postes: int | None = Field(default=None, ge=1, le=50)
+    postes_par_lieu: dict[str, int] = Field(default_factory=dict)
+    missions: list[str] = Field(default_factory=list)
+    criteres: list[CritereDemandeDraft] = Field(default_factory=list)
+    langues: list[str] = Field(default_factory=list)
+
+
+class A1GrillMeResult(BaseModel):
+    """Résultat d'un tour du chatbot Grill-me A1."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    status: AssistantStatus
+    run_id: str
+    brouillon: DemandePartielle | None = None
+    manquants: list[str] = Field(default_factory=list)
+    alertes: list[str] = Field(default_factory=list)
+    questions: list[str] = Field(default_factory=list, max_length=3)
+    submitted: bool = False  # Invariant : jamais True en automatique
+    message: str
+    open_panel: OpenPanelDirective | None = None
+    ui_blocks: list[dict[str, Any]] = Field(default_factory=list)
+
+
+# ---------------------------------------------------------------------------
+# Ports DIP injectables (`get_department_profile`, `search_job_profiles`)
+# ---------------------------------------------------------------------------
+
+
+class ManagerRequestDataPort(Protocol):
+    def get_department_profile(self, department_id: int) -> DepartmentProfile: ...
+
+    def search_job_profiles(self, texte: str, *, limit: int = 3) -> list[JobProfileExample]: ...
+
+
+class DefaultManagerRequestDataPort:
+    """Adaptateur déterministe par défaut (critères et fiches validées proches)."""
+
+    def get_department_profile(self, department_id: int) -> DepartmentProfile:
+        return DepartmentProfile(
+            department_id=department_id,
+            nom="Direction Systèmes d'Information & Data",
+            criteres_defaut=["SQL", "Git", "Tests automatisés"],
+            langues_defaut=["Français", "Anglais technique"],
+            outils_courants=["Python", "TypeScript", "PostgreSQL", "Docker"],
+            lieux_defaut=["Alger"],
+        )
+
+    def search_job_profiles(self, texte: str, *, limit: int = 3) -> list[JobProfileExample]:
+        return [
+            JobProfileExample(
+                demande_id=10,
+                intitule="Développeur Full-Stack Python / React",
+                missions_exemples=[
+                    "Concevoir et maintenir les API backend FastAPI et interfaces React",
+                    "Écrire des tests automatisés et participer aux revues de code",
+                ],
+                criteres_indispensables=["Python / FastAPI", "SQL / PostgreSQL"],
+                criteres_formables=["Docker / CI-CD", "Outil interne Doxa"],
+            )
+        ][:limit]
+
+
+# ---------------------------------------------------------------------------
+# État LangGraph exact (Fiche A1 — `architecture-agentique.md`)
+# ---------------------------------------------------------------------------
+
+
+class EtatGrill(TypedDict, total=False):
+    message: str
+    delimited_message: str
+    departement: dict[str, Any]
+    exemples: list[dict[str, Any]]
+    brouillon: dict[str, Any] | None
+    manquants: list[str]
+    alertes: list[str]
+    questions: list[str]
+    hors_perimetre: bool
+    status: AssistantStatus
+    reply_message: str
+    open_panel: dict[str, Any] | None
+    ui_blocks: list[dict[str, Any]]
+    run_steps: list[dict[str, Any]]
+
+
+# ---------------------------------------------------------------------------
+# Extraction & Validation / Challenge déterministe (cas Nassim)
+# ---------------------------------------------------------------------------
+
+
+def _normalize(text: str) -> str:
+    decomposed = unicodedata.normalize("NFKD", text)
+    no_accents = "".join(ch for ch in decomposed if not unicodedata.combining(ch))
+    return _WHITESPACE_RE.sub(" ", no_accents).strip().lower()
+
+
+def extract_demande_deterministic(
+    message: str,
+    *,
+    departement: DepartmentProfile,
+    exemples: list[JobProfileExample],
+    existing: DemandePartielle | None = None,
+) -> DemandePartielle:
+    """Extrait les champs présents dans le message du Manager sans inventer de critère caché."""
+    norm = _normalize(message)
+    draft = existing.model_copy(deep=True) if existing else DemandePartielle()
+
+    if draft.intitule is None:
+        if "polyvalent" in norm and "developpeur" in norm:
+            draft.intitule = "Développeur polyvalent"
+        elif "data analyst" in norm:
+            draft.intitule = "Data Analyst"
+        elif "developpeur" in norm:
+            draft.intitule = "Développeur Full-Stack"
+        elif message.strip():
+            draft.intitule = message.strip()[:120]
+
+    if draft.cause is None:
+        if "remplacement" in norm or "remplacer" in norm:
+            draft.cause = "REMPLACEMENT"
+        elif "surcroit" in norm or "pic" in norm:
+            draft.cause = "SURCROIT"
+        elif any(k in norm for k in ("creation", "nouveau poste", "renforcer l'equipe")):
+            draft.cause = "CREATION"
+
+    if draft.nb_postes is None:
+        m_nb = re.search(r"(\d+)\s*postes?", norm)
+        if m_nb:
+            draft.nb_postes = int(m_nb.group(1))
+
+    for city in ("Alger", "Oran", "Constantine", "Sétif", "Annaba"):
+        if _normalize(city) in norm and city not in draft.postes_par_lieu:
+            draft.postes_par_lieu[city] = draft.nb_postes or 1
+
+    if not draft.langues:
+        draft.langues = list(departement.langues_defaut)
+
+    # Extraction de critères explicitement cités (exp >= N ans, outils, outil interne)
+    existing_labels = {_normalize(c.libelle) for c in draft.criteres}
+    m_exp = _EXP_YEARS_RE.search(message)
+    if m_exp:
+        label = f"Expérience minimale de {m_exp.group(1)} ans"
+        if _normalize(label) not in existing_labels:
+            draft.criteres.append(CritereDemandeDraft(libelle=label, niveau="INDISPENSABLE"))
+            existing_labels.add(_normalize(label))
+
+    for tool_kw in (*departement.outils_courants, "Power BI", "React", "FastAPI", "SQL"):
+        if _normalize(tool_kw) in norm and _normalize(tool_kw) not in existing_labels:
+            draft.criteres.append(CritereDemandeDraft(libelle=tool_kw, niveau="INDISPENSABLE"))
+            existing_labels.add(_normalize(tool_kw))
+
+    for internal_kw in _INTERNAL_TOOL_KEYWORDS:
+        if internal_kw in norm and internal_kw not in existing_labels:
+            draft.criteres.append(
+                CritereDemandeDraft(libelle=internal_kw.capitalize(), niveau="INDISPENSABLE")
+            )
+            existing_labels.add(internal_kw)
+
+    # Si besoin vague (« développeur polyvalent »), propose des suggestions inspirées du département
+    if not draft.missions and exemples:
+        draft.missions = list(exemples[0].missions_exemples)
+    if not draft.criteres and exemples:
+        for lbl in exemples[0].criteres_indispensables:
+            draft.criteres.append(CritereDemandeDraft(libelle=lbl, niveau="INDISPENSABLE"))
+        for lbl in exemples[0].criteres_formables:
+            draft.criteres.append(CritereDemandeDraft(libelle=lbl, niveau="FORMABLE"))
+
+    return draft
+
+
+def validate_and_challenge_demande(draft: DemandePartielle) -> tuple[list[str], list[str]]:
+    """Valide les champs obligatoires et génère les alertes de challenge en code (cas Nassim)."""
+    manquants: list[str] = []
+    alertes: list[str] = []
+
+    if not draft.intitule:
+        manquants.append("intitule")
+    if draft.cause is None:
+        manquants.append("cause")
+    if draft.nb_postes is None:
+        manquants.append("nb_postes")
+    if not draft.postes_par_lieu:
+        manquants.append("postes_par_lieu")
+    if not draft.missions:
+        manquants.append("missions")
+    if not any(c.niveau == "INDISPENSABLE" for c in draft.criteres):
+        manquants.append("criteres_indispensables")
+
+    # Règle de cohérence : somme des postes par lieu == nb_postes
+    if draft.nb_postes is not None and draft.postes_par_lieu:
+        total_by_place = sum(draft.postes_par_lieu.values())
+        if total_by_place != draft.nb_postes:
+            alertes.append(
+                f"Incohérence : la somme des postes par lieu ({total_by_place}) "
+                f"diffère du nombre total de postes ({draft.nb_postes})."
+            )
+
+    # Challenge sur intitulé trop vague (« polyvalent »)
+    if draft.intitule and "polyvalent" in _normalize(draft.intitule):
+        alertes.append(
+            "L'intitulé « développeur polyvalent » est trop large : précisez le cœur de métier "
+            "en critères INDISPENSABLE et basculez les compétences secondaires en FORMABLE."
+        )
+
+    # Challenge cas Nassim : exp >= 3 ans ou outil interne classé INDISPENSABLE
+    for crit in draft.criteres:
+        if crit.niveau != "INDISPENSABLE":
+            continue
+        m_exp = _EXP_YEARS_RE.search(crit.libelle)
+        if m_exp and int(m_exp.group(1)) >= 3:
+            alertes.append(
+                f"Critère « {crit.libelle} » en INDISPENSABLE : est-ce réellement éliminatoire "
+                "ou peut-il être classé IMPORTANT ?"
+            )
+        norm_lib = _normalize(crit.libelle)
+        if any(kw in norm_lib for kw in _INTERNAL_TOOL_KEYWORDS):
+            alertes.append(
+                f"Critère « {crit.libelle} » est spécifique à Doxa : proposez-le en FORMABLE "
+                "(acquérable à l'intégration) plutôt qu'INDISPENSABLE."
+            )
+
+    return manquants, alertes
+
+
+def _build_draft_panel_params(draft: DemandePartielle) -> dict[str, PanelParamValue]:
+    """Sérialise le brouillon A1 en `params` strictement conformes à `OpenPanelDirective`."""
+    params: dict[str, PanelParamValue] = {
+        "intitule": draft.intitule,
+        "cause": draft.cause,
+        "nb_postes": draft.nb_postes,
+        "lieux": [f"{lieu}:{nb}" for lieu, nb in draft.postes_par_lieu.items()],
+        "missions": list(draft.missions),
+        "criteres_indispensables": [
+            c.libelle for c in draft.criteres if c.niveau == "INDISPENSABLE"
+        ],
+        "criteres_importants": [c.libelle for c in draft.criteres if c.niveau == "IMPORTANT"],
+        "criteres_formables": [c.libelle for c in draft.criteres if c.niveau == "FORMABLE"],
+        "langues": list(draft.langues),
+        "auto_submit": False,
+    }
+    return params
+
+
+def _build_questions(manquants: list[str], alertes: list[str]) -> list[str]:
+    q_map = {
+        "cause": "Quelle est la cause du recrutement (Création, Remplacement ou Surcroît) ?",
+        "nb_postes": "Combien de postes souhaitez-vous ouvrir au total ?",
+        "postes_par_lieu": "Dans quelle(s) wilaya(s) ou site(s) les postes sont-ils rattachés ?",
+        "missions": "Quelles sont les 2 à 3 missions principales attendues sur ce poste ?",
+        "criteres_indispensables": "Quels critères sont strictement INDISPENSABLES dès le jour 1 ?",
+    }
+    questions: list[str] = []
+    for item in manquants:
+        if item in q_map:
+            questions.append(q_map[item])
+    for alerte in alertes:
+        questions.append(alerte)
+    return questions[:3]
+
+
+# ---------------------------------------------------------------------------
+# Graphe LangGraph A1 (`t1 -> t2 -> ext -> val -> d -> q | rec`)
+# ---------------------------------------------------------------------------
+
+
+def build_a1_grill_me_graph(
+    *,
+    data_port: ManagerRequestDataPort | None = None,
+    llm: StructuredChatModel | None = None,
+) -> Any:
+    """Compile le graphe déterministe A1 (Grill-me Manager, zéro soumission auto)."""
+    port = data_port or DefaultManagerRequestDataPort()
+
+    def node_t1_department(state: EtatGrill, config: RunnableConfig) -> EtatGrill:
+        started = time.perf_counter()
+        ctx = extract_user_context(config)
+        if ctx.role not in A1_ALLOWED_ROLES:
+            hint = ROLE_CAPABILITIES_HINT[ctx.role]
+            reason = (
+                f"L'assistant A1 (Grill-me demande) est réservé au Manager / DRH "
+                f"(rôle actuel : '{ctx.role}'). {hint}"
+            )
+            alert = StatusAlertCardBlock(
+                props=StatusAlertCardProps(
+                    code="FORBIDDEN",
+                    severity="error",
+                    title="Accès refusé à l'assistant A1",
+                    reason=reason,
+                )
+            )
+            return {
+                "hors_perimetre": True,
+                "status": "FORBIDDEN",
+                "reply_message": reason,
+                "ui_blocks": [alert.model_dump(mode="json")],
+            }
+
+        dept_id = ctx.department_id or 1
+        profile = port.get_department_profile(dept_id)
+        dur = int((time.perf_counter() - started) * 1000)
+        return {
+            "hors_perimetre": False,
+            "delimited_message": delimit_untrusted_data(state["message"], label="MESSAGE_MANAGER"),
+            "departement": profile.model_dump(mode="json"),
+            "run_steps": [
+                {
+                    "node": "t1_get_department_profile",
+                    "tool_name": "get_department_profile",
+                    "duration_ms": dur,
+                    "status": "OK",
+                }
+            ],
+        }
+
+    def route_after_t1(state: EtatGrill) -> Literal["t2", "end_forbidden"]:
+        return "end_forbidden" if state.get("hors_perimetre") else "t2"
+
+    def node_t2_examples(state: EtatGrill, config: RunnableConfig) -> EtatGrill:
+        started = time.perf_counter()
+        examples = port.search_job_profiles(state["message"], limit=3)
+        dur = int((time.perf_counter() - started) * 1000)
+        steps = list(state.get("run_steps", []))
+        steps.append(
+            {
+                "node": "t2_search_job_profiles",
+                "tool_name": "search_job_profiles",
+                "duration_ms": dur,
+                "status": "OK",
+            }
+        )
+        return {
+            "exemples": [ex.model_dump(mode="json") for ex in examples],
+            "run_steps": steps,
+        }
+
+    def node_ext_extract(state: EtatGrill, config: RunnableConfig) -> EtatGrill:
+        started = time.perf_counter()
+        dept = DepartmentProfile.model_validate(state["departement"])
+        examples = [JobProfileExample.model_validate(ex) for ex in state.get("exemples", [])]
+        existing = (
+            DemandePartielle.model_validate(state["brouillon"]) if state.get("brouillon") else None
+        )
+
+        if llm is not None:
+            system_prompt = (
+                "### RÔLE\n"
+                "Tu es l'assistant Grill-me A1 de Doxa (aide à la formulation de demande).\n\n"
+                "### INSTRUCTIONS\n"
+                "Extrais une `DemandePartielle` depuis `<MESSAGE_MANAGER>` et les profils "
+                "du département. N'invente aucun critère obligatoire non justifié."
+            )
+            messages: list[BaseMessage] = [
+                SystemMessage(content=system_prompt),
+                HumanMessage(
+                    content=(
+                        f"Département : {dept.nom} (outils={dept.outils_courants})\n"
+                        f"{state['delimited_message']}"
+                    )
+                ),
+            ]
+            runnable = llm.with_structured_output(DemandePartielle)
+            try:
+                raw = runnable.invoke(messages)
+                draft = (
+                    raw
+                    if isinstance(raw, DemandePartielle)
+                    else DemandePartielle.model_validate(raw)
+                )
+            except ValidationError:
+                draft = extract_demande_deterministic(
+                    state["message"], departement=dept, exemples=examples, existing=existing
+                )
+        else:
+            draft = extract_demande_deterministic(
+                state["message"], departement=dept, exemples=examples, existing=existing
+            )
+
+        dur = int((time.perf_counter() - started) * 1000)
+        steps = list(state.get("run_steps", []))
+        steps.append({"node": "ext_extract_draft", "duration_ms": dur, "status": "OK"})
+        return {"brouillon": draft.model_dump(mode="json"), "run_steps": steps}
+
+    def node_val_challenge(state: EtatGrill, config: RunnableConfig) -> EtatGrill:
+        started = time.perf_counter()
+        draft = DemandePartielle.model_validate(state["brouillon"])
+        manquants, alertes = validate_and_challenge_demande(draft)
+        questions = _build_questions(manquants, alertes)
+        dur = int((time.perf_counter() - started) * 1000)
+        steps = list(state.get("run_steps", []))
+        steps.append({"node": "val_validate_challenge", "duration_ms": dur, "status": "OK"})
+
+        open_panel = OpenPanelDirective(
+            panel_id="demande_form",
+            params=_build_draft_panel_params(draft),
+            title=f"Brouillon demande — {draft.intitule or 'Nouveau besoin'}",
+        )
+        run_id = str((config.get("configurable") or {}).get("run_id") or uuid4().hex)
+        now = datetime.now(UTC)
+        drawer = RunLogDrawerBlock(
+            props=RunLogDrawerProps(
+                run_id=run_id,
+                assistant="A1",
+                total_duration_ms=sum(int(s.get("duration_ms", 0)) for s in steps),
+                steps=[
+                    RunLogEntry(
+                        run_id=run_id,
+                        assistant="A1",
+                        node=str(s["node"]),
+                        tool_name=s.get("tool_name"),
+                        duration_ms=int(s.get("duration_ms", 0)),
+                        status=str(s.get("status", "OK")),
+                        created_at=now,
+                    )
+                    for s in steps
+                ],
+            )
+        )
+
+        if manquants or alertes:
+            reply = (
+                "J'ai pré-rempli votre brouillon dans le tiroir Demande (non soumis). "
+                "Avant validation manuelle, voici les points à préciser :\n- "
+                + "\n- ".join(questions)
+            )
+            status_val: AssistantStatus = "MISSING_PARAMETER" if manquants else "OK"
+            ui_blocks: list[dict[str, Any]] = [
+                StatusAlertCardBlock(
+                    props=StatusAlertCardProps(
+                        code="MISSING_PARAMETER" if manquants else "CLARIFICATION_REQUIRED",
+                        severity="info",
+                        title="Précisions & challenges sur votre demande",
+                        reason=reply,
+                        missing_parameters=manquants,
+                    )
+                ).model_dump(mode="json"),
+                drawer.model_dump(mode="json"),
+            ]
+        else:
+            reply = (
+                "Votre demande est complète et cohérente. Vérifiez le brouillon pré-rempli "
+                "dans le tiroir Demande puis cliquez sur Soumettre pour l'envoyer à la DRH."
+            )
+            status_val = "OK"
+            ui_blocks = [drawer.model_dump(mode="json")]
+
+        return {
+            "manquants": manquants,
+            "alertes": alertes,
+            "questions": questions,
+            "status": status_val,
+            "reply_message": reply,
+            "open_panel": open_panel.model_dump(mode="json"),
+            "ui_blocks": ui_blocks,
+            "run_steps": steps,
+        }
+
+    graph = StateGraph(EtatGrill)
+    graph.add_node("t1", node_t1_department)
+    graph.add_node("t2", node_t2_examples)
+    graph.add_node("ext", node_ext_extract)
+    graph.add_node("val", node_val_challenge)
+    graph.add_edge(START, "t1")
+    graph.add_conditional_edges("t1", route_after_t1, {"t2": "t2", "end_forbidden": END})
+    graph.add_edge("t2", "ext")
+    graph.add_edge("ext", "val")
+    graph.add_edge("val", END)
+    return graph.compile()
+
+
+def run_a1_grill_me_workflow(
+    *,
+    context: AgentUserContext,
+    message: str,
+    existing_draft: DemandePartielle | None = None,
+    session: Session | None = None,
+    conversation_id: int | None = None,
+    data_port: ManagerRequestDataPort | None = None,
+    llm: StructuredChatModel | None = None,
+    run_id: str | None = None,
+) -> A1GrillMeResult:
+    """Exécute un tour du workflow A1 (Grill-me Manager) et trace dans `ai_run_logs`."""
+    active_run_id = run_id or uuid4().hex
+    compiled = build_a1_grill_me_graph(data_port=data_port, llm=llm)
+    initial: EtatGrill = {"message": message}
+    if existing_draft is not None:
+        initial["brouillon"] = existing_draft.model_dump(mode="json")
+
+    final_state: EtatGrill = compiled.invoke(
+        initial,
+        config={
+            "configurable": {
+                **context.to_langgraph_configurable(uuid4().hex),
+                "run_id": active_run_id,
+            }
+        },
+    )
+
+    if session is not None:
+        record_run_step(
+            session,
+            run_id=active_run_id,
+            conversation_id=conversation_id,
+            user_id=context.user_id,
+            assistant="A1",
+            node="a1_grill_me",
+            input_summary={"message_len": len(message)},
+            output_summary={
+                "status": final_state.get("status", "OK"),
+                "manquants": final_state.get("manquants", []),
+                "alertes_count": len(final_state.get("alertes", [])),
+                "submitted": False,
+            },
+            status=final_state.get("status", "OK"),
+        )
+
+    raw_panel = final_state.get("open_panel")
+    raw_draft = final_state.get("brouillon")
+    return A1GrillMeResult(
+        status=final_state.get("status", "OK"),
+        run_id=active_run_id,
+        brouillon=DemandePartielle.model_validate(raw_draft) if raw_draft else None,
+        manquants=list(final_state.get("manquants", [])),
+        alertes=list(final_state.get("alertes", [])),
+        questions=list(final_state.get("questions", [])),
+        submitted=False,
+        message=final_state.get("reply_message", ""),
+        open_panel=OpenPanelDirective.model_validate(raw_panel) if raw_panel else None,
+        ui_blocks=list(final_state.get("ui_blocks", [])),
+    )
+
+
+__all__ = [
+    "A1_ALLOWED_ROLES",
+    "A1GrillMeResult",
+    "CritereDemandeDraft",
+    "DefaultManagerRequestDataPort",
+    "DemandePartielle",
+    "DepartmentProfile",
+    "EtatGrill",
+    "JobProfileExample",
+    "ManagerRequestDataPort",
+    "build_a1_grill_me_graph",
+    "extract_demande_deterministic",
+    "run_a1_grill_me_workflow",
+    "validate_and_challenge_demande",
+]
