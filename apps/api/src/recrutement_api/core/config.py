@@ -10,7 +10,10 @@ from pydantic import Field, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 # src/recrutement_api/core/config.py -> racine du dépôt (le .env est partagé avec docker compose).
-ROOT_ENV_FILE = Path(__file__).resolve().parents[5] / ".env"
+REPO_ROOT = Path(__file__).resolve().parents[5]
+ROOT_ENV_FILE = REPO_ROOT / ".env"
+DEFAULT_DOCUMENT_STORAGE_DIR = REPO_ROOT / "var" / "documents"
+PUBLIC_WEB_DIR = REPO_ROOT / "apps" / "web" / "public"
 
 MIN_JWT_SECRET_LENGTH = 32
 logger = logging.getLogger(__name__)
@@ -31,6 +34,9 @@ class Settings(BaseSettings):
     cookie_secure: bool = True
     demo_mode: bool = False
 
+    # Stockage sécurisé des documents (BE-07, toujours hors dossier public)
+    document_storage_dir: str = ""
+
     # CORS (liste d'origines séparées par des virgules ; wildcard interdit avec credentials)
     cors_origins: str = "http://localhost:5173"
 
@@ -42,6 +48,13 @@ class Settings(BaseSettings):
     def cors_origins_list(self) -> list[str]:
         return [origin.strip() for origin in self.cors_origins.split(",") if origin.strip()]
 
+    @property
+    def document_storage_path(self) -> Path:
+        raw = self.document_storage_dir.strip()
+        if raw:
+            return Path(raw).expanduser().resolve()
+        return DEFAULT_DOCUMENT_STORAGE_DIR.resolve()
+
     @model_validator(mode="after")
     def _validate_security_settings(self) -> "Settings":
         if "*" in self.cors_origins_list:
@@ -49,6 +62,11 @@ class Settings(BaseSettings):
 
         if self.is_production and self.demo_mode:
             raise ValueError("DEMO_MODE ne peut pas être activé en production.")
+
+        if self.document_storage_path.is_relative_to(PUBLIC_WEB_DIR.resolve()):
+            raise ValueError(
+                "DOCUMENT_STORAGE_DIR ne doit jamais pointer vers un dossier public web."
+            )
 
         if not self.jwt_secret:
             if self.is_production:

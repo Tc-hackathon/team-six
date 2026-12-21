@@ -922,3 +922,16 @@ def map_demande_departments(session: Session, demande_ids: Sequence[int]) -> dic
         select(Demande.id, Demande.department_id).where(col(Demande.id).in_(demande_ids))
     ).all()
     return {demande_id: dept_id for demande_id, dept_id in rows if demande_id is not None}
+
+
+def filter_non_refused_demande_ids(session: Session, demande_ids: Sequence[int]) -> set[int]:
+    """Retourne les identifiants de demandes dont le statut n'est pas `REFUSEE` (ABAC)."""
+    if not demande_ids:
+        return set()
+    rows = session.exec(
+        select(Demande.id).where(
+            col(Demande.id).in_(demande_ids),
+            col(Demande.statut) != DemandeStatus.REFUSEE.value,
+        )
+    ).all()
+    return {row for row in rows if row is not None}

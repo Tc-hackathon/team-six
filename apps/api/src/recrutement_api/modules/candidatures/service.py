@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import math
-from collections.abc import Mapping, Sequence
+from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
@@ -862,3 +862,74 @@ def get_channel_candidature_stats(
         )
         for canal, counts in totals.items()
     }
+
+
+@dataclass(frozen=True, slots=True)
+class CandidatureAccessSnapshot:
+    """Projection légère d'une candidature pour les contrôles ABAC (`documents` / RAG)."""
+
+    id: int
+    offre_id: int
+    candidat_id: int
+    candidat_user_id: int | None
+    statut: StatutCandidature
+    canal_source: CanalSource
+
+
+def get_candidature_access_snapshot(
+    session: Session,
+    candidature_id: int,
+) -> CandidatureAccessSnapshot | None:
+    """Retourne les métadonnées ABAC d'une candidature sans exposer son modèle ORM."""
+    row = session.exec(
+        select(Candidature, Candidat)
+        .join(Candidat, _col(Candidat.id) == _col(Candidature.candidat_id))
+        .where(_col(Candidature.id) == candidature_id)
+    ).first()
+    if row is None:
+        return None
+    cand, candidat = row
+    return CandidatureAccessSnapshot(
+        id=_require_id(cand.id),
+        offre_id=cand.offre_id,
+        candidat_id=_require_id(candidat.id),
+        candidat_user_id=candidat.user_id,
+        statut=StatutCandidature(cand.statut),
+        canal_source=CanalSource(cand.canal_source),
+    )
+
+
+def list_candidature_ids_by_scope(
+    session: Session,
+    *,
+    offre_ids: Sequence[int] | None = None,
+    statuts: Collection[StatutCandidature] | None = None,
+    candidat_user_id: int | None = None,
+    candidature_ids: Sequence[int] | None = None,
+    candidature_id: int | None = None,
+) -> list[int]:
+    """Retourne les identifiants de candidatures correspondant aux filtres ABAC."""
+    if offre_ids is not None and len(offre_ids) == 0:
+        return []
+    if statuts is not None and len(statuts) == 0:
+        return []
+    if candidature_ids is not None and len(candidature_ids) == 0:
+        return []
+
+    stmt = select(_col(Candidature.id))
+    if candidat_user_id is not None:
+        stmt = stmt.join(Candidat, _col(Candidat.id) == _col(Candidature.candidat_id)).where(
+            _col(Candidat.user_id) == candidat_user_id
+        )
+    if offre_ids is not None:
+        stmt = stmt.where(_col(Candidature.offre_id).in_(offre_ids))
+    if statuts is not None:
+        statut_values = [item.value for item in statuts]
+        stmt = stmt.where(_col(Candidature.statut).in_(statut_values))
+    if candidature_ids is not None:
+        stmt = stmt.where(_col(Candidature.id).in_(candidature_ids))
+    if candidature_id is not None:
+        stmt = stmt.where(_col(Candidature.id) == candidature_id)
+
+    rows = session.exec(stmt.order_by(asc(_col(Candidature.id)))).all()
+    return [int(row) for row in rows if row is not None]

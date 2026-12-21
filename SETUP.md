@@ -49,6 +49,7 @@ python -c "import secrets; print(secrets.token_urlsafe(24))"
 | `COOKIE_SECURE` | Drapeau `Secure` sur le cookie `refresh_token` | `true` |
 | `DEMO_MODE` | Active `/api/auth/demo-login` et `/api/auth/demo-personas` pour la démo jury (refusé en production) | `false` (`true` uniquement en démo locale) |
 | `CORS_ORIGINS` | Liste d'origines CORS autorisées (séparées par des virgules, `*` interdit) | `http://localhost:5173` |
+| `DOCUMENT_STORAGE_DIR` | Répertoire privé de stockage des CV/pièces (hors dossier public, noms UUID) | vide (`<racine>/var/documents` par défaut) |
 
 Aucune clé externe n'est nécessaire pour l'instant. La clé du fournisseur LLM arrivera avec la première phase IA.
 

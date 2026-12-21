@@ -18,7 +18,9 @@ from recrutement_api.modules.offres.schemas import (
 )
 from recrutement_api.modules.offres.service import (
     get_canaux_historique,
+    get_offre_audit_context,
     get_offre_criteres,
+    list_active_offre_ids,
     list_cabinets,
     list_recruteur_offre_ids,
     validate_strategy_payload,
@@ -38,7 +40,9 @@ __all__ = [
     "StrategieValidationDecision",
     "TypePieceRequise",
     "get_canaux_historique",
+    "get_offre_audit_context",
     "get_offre_criteres",
+    "list_active_offre_ids",
     "list_cabinets",
     "list_recruteur_offre_ids",
     "validate_strategy_payload",
