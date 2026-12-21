@@ -5,6 +5,10 @@ import {
   useRef,
 } from 'react';
 
+import { AuditTimelinePanel } from '@/modules/audit';
+import { DrhDecisionsPanel } from '@/modules/decisions';
+import { DrhReviewPanel } from '@/modules/demandes';
+import { DrhStrategyReviewPanel } from '@/modules/offres';
 import {
   PANEL_MAX_WIDTH,
   PANEL_MIN_WIDTH,
@@ -17,6 +21,26 @@ import { EmptyState } from '@/shared/ui/StateViews';
 import { StatusBadge } from '@/shared/ui/StatusBadge';
 
 import { getPanelMetaByKind } from './navigationConfig';
+
+function readNumericPayload(
+  payload: Readonly<Record<string, unknown>> | undefined,
+  keys: readonly string[],
+): number | null {
+  if (!payload) return null;
+  for (const key of keys) {
+    const raw = payload[key];
+    if (typeof raw === 'number' && Number.isInteger(raw) && raw > 0) {
+      return raw;
+    }
+    if (typeof raw === 'string') {
+      const parsed = Number(raw);
+      if (Number.isInteger(parsed) && parsed > 0) {
+        return parsed;
+      }
+    }
+  }
+  return null;
+}
 
 function formatPayloadValue(value: unknown): string {
   if (typeof value === 'string') return value;
@@ -142,39 +166,64 @@ export function RightPanelHost() {
       </header>
 
       <div className="right-panel__body">
-        {payloadEntries.length > 0 ? (
-          <section className="panel-context-card" aria-label="Contexte transmis">
-            <h3 className="panel-context-card__title">Contexte sélectionné</h3>
-            <dl className="panel-context-card__list">
-              {payloadEntries.map(([key, value]) => (
-                <div key={key} className="panel-context-card__row">
-                  <dt>{key}</dt>
-                  <dd>
-                    {key === 'statut' && typeof value === 'string' ? (
-                      <StatusBadge status={value} />
-                    ) : (
-                      formatPayloadValue(value)
-                    )}
-                  </dd>
-                </div>
-              ))}
-            </dl>
-          </section>
-        ) : null}
+        {activePanel.kind === 'drh-demandes' ? (
+          <DrhReviewPanel
+            key={activePanel.id}
+            initialDemandeId={readNumericPayload(activePanel.payload, ['demande_id', 'demandeId'])}
+          />
+        ) : activePanel.kind === 'drh-strategies' ? (
+          <DrhStrategyReviewPanel
+            key={activePanel.id}
+            initialOffreId={readNumericPayload(activePanel.payload, ['offre_id', 'offreId'])}
+          />
+        ) : activePanel.kind === 'drh-decisions' ? (
+          <DrhDecisionsPanel
+            key={activePanel.id}
+            initialOffreId={readNumericPayload(activePanel.payload, ['offre_id', 'offreId'])}
+          />
+        ) : activePanel.kind === 'drh-audit' ? (
+          <AuditTimelinePanel
+            key={activePanel.id}
+            initialDemandeId={readNumericPayload(activePanel.payload, ['demande_id', 'demandeId'])}
+            initialOffreId={readNumericPayload(activePanel.payload, ['offre_id', 'offreId'])}
+          />
+        ) : (
+          <>
+            {payloadEntries.length > 0 ? (
+              <section className="panel-context-card" aria-label="Contexte transmis">
+                <h3 className="panel-context-card__title">Contexte sélectionné</h3>
+                <dl className="panel-context-card__list">
+                  {payloadEntries.map(([key, value]) => (
+                    <div key={key} className="panel-context-card__row">
+                      <dt>{key}</dt>
+                      <dd>
+                        {key === 'statut' && typeof value === 'string' ? (
+                          <StatusBadge status={value} />
+                        ) : (
+                          formatPayloadValue(value)
+                        )}
+                      </dd>
+                    </div>
+                  ))}
+                </dl>
+              </section>
+            ) : null}
 
-        <EmptyState
-          icon={<PanelIcon size={20} />}
-          title={meta?.label ?? activePanel.title}
-          description={
-            meta?.description ??
-            'Ce panneau latéral est prêt à accueillir son module métier (formulaires, tableaux, planning, CV ou grilles).'
-          }
-          action={
-            meta ? (
-              <span className="panel-slot-badge">Emplacement réservé · {meta.ownerTag}</span>
-            ) : undefined
-          }
-        />
+            <EmptyState
+              icon={<PanelIcon size={20} />}
+              title={meta?.label ?? activePanel.title}
+              description={
+                meta?.description ??
+                'Ce panneau latéral est prêt à accueillir son module métier (formulaires, tableaux, planning, CV ou grilles).'
+              }
+              action={
+                meta ? (
+                  <span className="panel-slot-badge">Emplacement réservé · {meta.ownerTag}</span>
+                ) : undefined
+              }
+            />
+          </>
+        )}
       </div>
     </aside>
   );
