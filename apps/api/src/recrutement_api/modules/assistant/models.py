@@ -154,3 +154,52 @@ class IaFeedback(SQLModel, table=True):
         default_factory=_utcnow,
         sa_column=Column(DateTime(timezone=True), nullable=False),
     )
+
+
+class ActionEnAttente(SQLModel, table=True):
+    """Action IA (Type A) en attente de confirmation humaine (`interrupt()`).
+
+    Garantit l'idempotence (usage unique) et l'expiration automatique après 15 minutes.
+    """
+
+    __tablename__ = "action_en_attente"
+    __table_args__ = (
+        CheckConstraint(
+            "statut IN ('EN_ATTENTE', 'CONFIRMEE', 'ANNULEE', 'EXPIREE')",
+            name="ck_action_en_attente_statut",
+        ),
+    )
+
+    id: str = Field(max_length=64, primary_key=True)
+    thread_id: str = Field(max_length=64, index=True)
+    conversation_id: int | None = Field(
+        default=None,
+        sa_column=Column(
+            BigInteger,
+            ForeignKey("conversations.id", ondelete="SET NULL"),
+            nullable=True,
+            index=True,
+        ),
+    )
+    user_id: int = Field(sa_column=Column(BigInteger, nullable=False, index=True))
+    tool_name: str = Field(max_length=128, index=True)
+    parametres_json: dict[str, Any] = Field(
+        default_factory=dict,
+        sa_column=Column(JSONB, nullable=False),
+    )
+    effets_json: dict[str, Any] = Field(
+        default_factory=dict,
+        sa_column=Column(JSONB, nullable=False),
+    )
+    statut: str = Field(default="EN_ATTENTE", max_length=32, index=True)
+    expires_at: datetime = Field(
+        sa_column=Column(DateTime(timezone=True), nullable=False, index=True),
+    )
+    executed_at: datetime | None = Field(
+        default=None,
+        sa_column=Column(DateTime(timezone=True), nullable=True),
+    )
+    created_at: datetime = Field(
+        default_factory=_utcnow,
+        sa_column=Column(DateTime(timezone=True), nullable=False),
+    )
