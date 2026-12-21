@@ -3,12 +3,18 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { apiGet, apiPost } from '@/shared/api/http';
 
 import {
+  type CabinetListRead,
+  type DiffusionStrategyCreatePayload,
   type OffreDetailRead,
   type OffreListRead,
   type OffreStatus,
+  type OffreVersionCreatePayload,
   type ValiderStrategiePayload,
+  cabinetListReadSchema,
+  diffusionStrategyCreateSchema,
   offreDetailReadSchema,
   offreListReadSchema,
+  offreVersionCreateSchema,
   validerStrategiePayloadSchema,
 } from './schemas';
 
@@ -24,6 +30,7 @@ export const offresKeys = {
   all: ['offres'] as const,
   list: (filters: OffresListFilters) => ['offres', 'list', filters] as const,
   detail: (offreId: number) => ['offres', 'detail', offreId] as const,
+  cabinets: ['offres', 'cabinets'] as const,
 };
 
 function buildOffresQueryString(filters: OffresListFilters): string {
@@ -100,6 +107,71 @@ export function useValiderStrategieMutation(offreId: number) {
   const queryClient = useQueryClient();
   return useMutation({
     mutationFn: (payload: ValiderStrategiePayload) => postValiderStrategie(offreId, payload),
+    onSuccess: (updated) => {
+      queryClient.setQueryData(offresKeys.detail(updated.id), updated);
+      void queryClient.invalidateQueries({ queryKey: offresKeys.all });
+      void queryClient.invalidateQueries({ queryKey: ['audit'] });
+    },
+  });
+}
+
+export function fetchCabinets(signal?: AbortSignal): Promise<CabinetListRead> {
+  return apiGet('/cabinets?limit=50', cabinetListReadSchema, { signal });
+}
+
+export function postProposeStrategie(
+  offreId: number,
+  payload: DiffusionStrategyCreatePayload,
+): Promise<OffreDetailRead> {
+  const validated = diffusionStrategyCreateSchema.parse(payload);
+  const usesCabinet = validated.canaux.includes('CABINET_SPECIALISE');
+  return apiPost(
+    `/offres/${String(offreId)}/strategie`,
+    {
+      canaux: validated.canaux,
+      justification: validated.justification,
+      cabinet_id: usesCabinet ? (validated.cabinet_id ?? null) : null,
+      cabinet_nom_ou_type: usesCabinet ? validated.cabinet_nom_ou_type || null : null,
+      motif_penurie: usesCabinet ? validated.motif_penurie || null : null,
+      delai_budget_indicatif: usesCabinet ? validated.delai_budget_indicatif || null : null,
+    },
+    offreDetailReadSchema,
+  );
+}
+
+export function postCreateOffreVersion(
+  offreId: number,
+  payload: OffreVersionCreatePayload,
+): Promise<OffreDetailRead> {
+  const validated = offreVersionCreateSchema.parse(payload);
+  return apiPost(`/offres/${String(offreId)}/versions`, validated, offreDetailReadSchema);
+}
+
+export function useCabinetsQuery(enabled = true) {
+  return useQuery({
+    queryKey: offresKeys.cabinets,
+    queryFn: ({ signal }) => fetchCabinets(signal),
+    enabled,
+    staleTime: 60_000,
+  });
+}
+
+export function useProposeStrategieMutation(offreId: number) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (payload: DiffusionStrategyCreatePayload) => postProposeStrategie(offreId, payload),
+    onSuccess: (updated) => {
+      queryClient.setQueryData(offresKeys.detail(updated.id), updated);
+      void queryClient.invalidateQueries({ queryKey: offresKeys.all });
+      void queryClient.invalidateQueries({ queryKey: ['audit'] });
+    },
+  });
+}
+
+export function useCreateOffreVersionMutation(offreId: number) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (payload: OffreVersionCreatePayload) => postCreateOffreVersion(offreId, payload),
     onSuccess: (updated) => {
       queryClient.setQueryData(offresKeys.detail(updated.id), updated);
       void queryClient.invalidateQueries({ queryKey: offresKeys.all });

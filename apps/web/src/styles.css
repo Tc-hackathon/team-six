@@ -5025,6 +5025,192 @@ textarea:focus-visible,
   }
 }
 
+/* ==========================================================================
+   FE-06 — Panneaux Recruteur (Inès) : Offres, Stratégie, Candidatures & Synthèse
+   ========================================================================== */
+
+.topbar__offer-context {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 9px;
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--color-accent-border);
+  background: var(--color-accent-soft);
+  color: var(--color-accent-text);
+  font-size: 0.72rem;
+  font-weight: 600;
+  max-width: 240px;
+}
+
+.topbar__offer-context span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.topbar__offer-clear {
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font-size: 0.9rem;
+  line-height: 1;
+  padding: 0 2px;
+  cursor: pointer;
+}
+
+.rec-kpi-pill--warning {
+  background: var(--status-warning-bg);
+  border-color: var(--status-warning-border);
+  color: var(--status-warning-text);
+}
+
+.rec-chat-ctx-pill {
+  padding: 2px 7px;
+  border-radius: var(--radius-pill);
+  background: var(--color-accent-soft);
+  border: 1px solid var(--color-accent-border);
+  color: var(--color-accent-text);
+  font-size: 0.68rem;
+  font-weight: 600;
+}
+
+.rec-quick-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+
+.rec-pieces-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px;
+}
+
+.rec-cand-cell {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.rec-cand-cell__sub {
+  font-size: 0.7rem;
+  color: var(--color-text-muted);
+}
+
+.rec-missing-badge {
+  display: inline-flex;
+  align-self: flex-start;
+  padding: 1px 6px;
+  border-radius: var(--radius-pill);
+  background: var(--status-warning-bg);
+  border: 1px solid var(--status-warning-border);
+  color: var(--status-warning-text);
+  font-size: 0.66rem;
+  font-weight: 600;
+}
+
+.rec-score-pill {
+  display: inline-flex;
+  padding: 2px 7px;
+  border-radius: var(--radius-pill);
+  background: var(--status-neutral-bg);
+  color: var(--status-neutral-text);
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.rec-score-pill--req {
+  background: var(--status-info-bg);
+  color: var(--status-info-text);
+}
+
+.rec-score-total {
+  font-variant-numeric: tabular-nums;
+  color: var(--color-text-primary);
+}
+
+.rec-scores-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: var(--space-2);
+}
+
+.rec-score-box {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 8px 10px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--color-border-subtle);
+  background: var(--color-bg-canvas);
+}
+
+.rec-score-box span {
+  font-size: 0.7rem;
+  color: var(--color-text-muted);
+}
+
+.rec-score-box strong {
+  font-size: var(--text-md);
+  font-variant-numeric: tabular-nums;
+}
+
+.rec-score-box--total {
+  border-color: var(--color-accent-border);
+  background: var(--color-accent-soft);
+  color: var(--color-accent-text);
+}
+
+.rec-modal-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: var(--z-popover);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: var(--space-4);
+  background: var(--color-bg-overlay);
+}
+
+.rec-modal {
+  width: 100%;
+  max-width: 460px;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--color-border-subtle);
+  background: var(--color-bg-surface);
+  box-shadow: var(--shadow-md);
+  overflow: hidden;
+}
+
+.rec-modal__header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  padding: var(--space-3) var(--space-4);
+  border-bottom: 1px solid var(--color-border-subtle);
+  background: var(--color-bg-canvas);
+}
+
+.rec-modal__title-row {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.rec-modal__title-row h3 {
+  margin: 0;
+  font-size: var(--text-md);
+}
+
+.rec-modal__body {
+  padding: var(--space-4);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+}
+
 @media (prefers-reduced-motion: reduce) {
   *,
   *::before,

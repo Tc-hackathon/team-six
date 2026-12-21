@@ -34,6 +34,8 @@ export interface PanelDescriptor {
 export interface PanelStoreState {
   activePanel: PanelDescriptor | null;
   width: number;
+  activeOffreId: number | null;
+  activeOffreTitle: string | null;
 }
 
 export const PANEL_MIN_WIDTH = 340;
@@ -45,6 +47,8 @@ type Listener = () => void;
 let state: PanelStoreState = {
   activePanel: null,
   width: PANEL_DEFAULT_WIDTH,
+  activeOffreId: null,
+  activeOffreTitle: null,
 };
 
 const listeners = new Set<Listener>();
@@ -93,10 +97,30 @@ export function setPanelWidth(width: number): void {
   emitChange();
 }
 
+/** Définit l'offre active dans le contexte du fil Chat-Centric (utilisé par le recruteur et l'assistant). */
+export function setActiveOffreContext(offreId: number | null, offreTitle?: string | null): void {
+  const nextTitle = offreId === null ? null : (offreTitle ?? null);
+  if (state.activeOffreId === offreId && state.activeOffreTitle === nextTitle) return;
+  state = { ...state, activeOffreId: offreId, activeOffreTitle: nextTitle };
+  emitChange();
+}
+
 /** Réinitialise complètement le store (changement de persona, déconnexion, tests). */
 export function resetPanel(): void {
-  if (state.activePanel === null && state.width === PANEL_DEFAULT_WIDTH) return;
-  state = { activePanel: null, width: PANEL_DEFAULT_WIDTH };
+  if (
+    state.activePanel === null &&
+    state.width === PANEL_DEFAULT_WIDTH &&
+    state.activeOffreId === null &&
+    state.activeOffreTitle === null
+  ) {
+    return;
+  }
+  state = {
+    activePanel: null,
+    width: PANEL_DEFAULT_WIDTH,
+    activeOffreId: null,
+    activeOffreTitle: null,
+  };
   emitChange();
 }
 

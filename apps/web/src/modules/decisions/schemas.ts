@@ -204,6 +204,18 @@ export const clotureDecisionPayloadSchema = z
   });
 export type ClotureDecisionPayload = z.infer<typeof clotureDecisionPayloadSchema>;
 
+export const syntheseTransmettreResponseSchema = z.object({
+  synthese_id: z.number().int(),
+  decision_id: z.number().int(),
+  offre_id: z.number().int(),
+  offre_statut: z.string(),
+  decision_statut: decisionStatusSchema,
+  version_mismatch_detected: z.boolean(),
+  versions_comparees: z.array(z.number().int()),
+  transmise_le: z.string(),
+});
+export type SyntheseTransmettreResponse = z.infer<typeof syntheseTransmettreResponseSchema>;
+
 export const OPINION_TYPE_LABELS: Readonly<Record<OpinionType, string>> = {
   RETENIR: 'Retenir',
   NE_RETENIR_PERSONNE: 'Ne retenir personne',

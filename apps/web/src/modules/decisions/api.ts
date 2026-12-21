@@ -8,11 +8,13 @@ import {
   type ClotureDecisionResponse,
   type DecisionRead,
   type SyntheseRead,
+  type SyntheseTransmettreResponse,
   avisDecisionPayloadSchema,
   clotureDecisionPayloadSchema,
   clotureDecisionResponseSchema,
   decisionReadSchema,
   syntheseReadSchema,
+  syntheseTransmettreResponseSchema,
 } from './schemas';
 
 export const decisionsKeys = {
@@ -100,6 +102,26 @@ export function useSubmitDecisionAvisMutation(offreId: number) {
     mutationFn: (payload: AvisDecisionPayload) => postDecisionAvis(offreId, payload),
     onSuccess: (updated) => {
       queryClient.setQueryData(decisionsKeys.detail(updated.offre_id), updated);
+      void queryClient.invalidateQueries({ queryKey: decisionsKeys.all });
+      void queryClient.invalidateQueries({ queryKey: ['offres'] });
+      void queryClient.invalidateQueries({ queryKey: ['audit'] });
+    },
+  });
+}
+
+export function postTransmettreSynthese(offreId: number): Promise<SyntheseTransmettreResponse> {
+  return apiPost(
+    `/offres/${String(offreId)}/synthese/transmettre`,
+    {},
+    syntheseTransmettreResponseSchema,
+  );
+}
+
+export function useTransmettreSyntheseMutation(offreId: number) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: () => postTransmettreSynthese(offreId),
+    onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: decisionsKeys.all });
       void queryClient.invalidateQueries({ queryKey: ['offres'] });
       void queryClient.invalidateQueries({ queryKey: ['audit'] });

@@ -3,7 +3,7 @@ import { useNavigate } from 'react-router';
 
 import { ROLE_LABELS, type User, useAuth } from '@/modules/auth';
 import { HealthStatus } from '@/modules/health';
-import { openPanel, usePanelState } from '@/shared/panelStore';
+import { openPanel, setActiveOffreContext, usePanelState } from '@/shared/panelStore';
 import {
   ArrowRightIcon,
   BrandMarkIcon,
@@ -52,7 +52,7 @@ interface AuthenticatedShellProps {
 }
 
 function AuthenticatedShell({ user, isDemoMode, onLogout }: AuthenticatedShellProps) {
-  const { activePanel } = usePanelState();
+  const { activePanel, activeOffreId, activeOffreTitle } = usePanelState();
   const navigate = useNavigate();
 
   const [isSidebarCollapsed, setIsSidebarCollapsed] = useState(false);
@@ -222,6 +222,24 @@ function AuthenticatedShell({ user, isDemoMode, onLogout }: AuthenticatedShellPr
                 {activeThread ? activeThread.title : 'Nouvelle conversation'}
               </span>
               <span className="topbar__role-pill">{ROLE_LABELS[user.role]}</span>
+              {activeOffreId !== null ? (
+                <span className="topbar__offer-context" data-offre-id={String(activeOffreId)}>
+                  <span>
+                    Offre #{activeOffreId}
+                    {activeOffreTitle ? ` · ${activeOffreTitle}` : ''}
+                  </span>
+                  <button
+                    type="button"
+                    className="topbar__offer-clear"
+                    aria-label="Retirer l’offre du contexte du chat"
+                    onClick={() => {
+                      setActiveOffreContext(null);
+                    }}
+                  >
+                    ×
+                  </button>
+                </span>
+              ) : null}
             </div>
           </div>
 

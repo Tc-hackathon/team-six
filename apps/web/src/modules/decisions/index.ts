@@ -9,6 +9,7 @@ export {
   useDecisionQuery,
   useSubmitDecisionAvisMutation,
   useSyntheseQuery,
+  useTransmettreSyntheseMutation,
 } from './api';
 export {
   DECISION_MODE_LABELS,
@@ -20,4 +21,5 @@ export {
   type DecisionRead,
   type DecisionStatus,
   type SyntheseRead,
+  type SyntheseTransmettreResponse,
 } from './schemas';
