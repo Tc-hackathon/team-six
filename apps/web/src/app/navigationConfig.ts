@@ -195,9 +195,9 @@ const ROLE_WORKSPACES: Readonly<Record<Exclude<UserRole, 'candidat'>, RoleWorksp
       'Décrivez un besoin de recrutement ou posez une question sur vos demandes…',
     panels: requirePanels('managerDemandes', 'managerNouvelleDemande', 'managerDecisions'),
     samplePrompts: [
-      'Préparer une nouvelle demande de recrutement',
-      'Quelles demandes attendent une précision ?',
-      'Résumé de mes décisions à co-valider',
+      'M’aider à formuler une nouvelle demande de recrutement',
+      'Quelles demandes attendent une précision de ma part ?',
+      'Résumer les décisions finales à co-valider',
     ],
   },
   drh: {
@@ -205,9 +205,9 @@ const ROLE_WORKSPACES: Readonly<Record<Exclude<UserRole, 'candidat'>, RoleWorksp
     composerPlaceholder: 'Interrogez l’état des demandes, des stratégies ou du journal d’audit…',
     panels: requirePanels('drhDemandes', 'drhStrategies', 'drhDecisions', 'drhAudit'),
     samplePrompts: [
-      'Lister les demandes en attente d’examen',
-      'Afficher les désaccords à arbitrer',
-      'Consulter la chronologie d’audit',
+      'Résumer les divergences entre évaluateurs sur les dossiers actifs',
+      'Lister les demandes en attente d’examen DRH',
+      'Ouvrir le journal d’audit complet',
     ],
   },
   recruteur: {
@@ -216,8 +216,8 @@ const ROLE_WORKSPACES: Readonly<Record<Exclude<UserRole, 'candidat'>, RoleWorksp
     panels: requirePanels('recruteurOffres', 'recruteurCandidatures', 'recruteurSynthese'),
     samplePrompts: [
       'Quels candidats maîtrisent Power BI en contexte bancaire ?',
-      'Ouvrir le pipeline de mes offres actives',
-      'Vérifier les pièces manquantes et préparer la synthèse',
+      'Proposer une stratégie de canaux pour cette offre',
+      'Préparer la synthèse comparative des candidatures',
     ],
   },
   evaluateur_interne: {
@@ -225,9 +225,9 @@ const ROLE_WORKSPACES: Readonly<Record<Exclude<UserRole, 'candidat'>, RoleWorksp
     composerPlaceholder: 'Demandez un planning d’entretiens ou signalez un désistement…',
     panels: requirePanels('evalInternePlanning', 'evalInterneAffectations'),
     samplePrompts: [
-      'Vérifier les conflits sur le planning de la semaine',
-      'Identifier les remplaçants disponibles mardi après-midi',
-      'Contrôler la couverture des compétences (niveau ≥ 4)',
+      'Organiser les entretiens pour l’offre Data Analyst',
+      'Replanifier les entretiens en conflit cette semaine',
+      'Vérifier les évaluateurs compétents (niveau ≥ 4)',
     ],
   },
   evaluateur: {
@@ -235,9 +235,9 @@ const ROLE_WORKSPACES: Readonly<Record<Exclude<UserRole, 'candidat'>, RoleWorksp
     composerPlaceholder: 'Préparez un entretien assigné ou consultez vos grilles à soumettre…',
     panels: requirePanels('evalOpeEntretiens', 'evalOpeDisponibilites'),
     samplePrompts: [
-      'Quels sont mes prochains entretiens confirmés ?',
-      'Déclarer une indisponibilité de dernière minute',
-      'Ouvrir les grilles d’évaluation en attente',
+      'Je me désiste mardi après-midi pour cause d’imprévu',
+      'Préparer les questions ciblées de mon prochain entretien',
+      'Interroger le CV du candidat assigné',
     ],
   },
   admin: {

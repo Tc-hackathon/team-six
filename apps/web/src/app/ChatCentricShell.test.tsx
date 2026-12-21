@@ -35,6 +35,27 @@ function mockSessionForRole(role: UserRole, prenom = 'Samira') {
           ),
         );
       }
+      if (url === '/api/assistant/chat') {
+        return Promise.resolve(
+          new Response(
+            JSON.stringify({
+              conversation_id: 101,
+              run_id: 'run-shell-test-1',
+              assistant: 'A1',
+              status: 'OK',
+              message: 'Je peux vous accompagner sur votre demande Data Analyst.',
+              ui_blocks: [],
+              open_panel: {
+                panel_id: 'demande_form',
+                params: {},
+                title: 'Nouvelle demande',
+              },
+              run_log: [],
+            }),
+            { status: 200 },
+          ),
+        );
+      }
       return Promise.resolve(
         new Response(JSON.stringify({ status: 'ok', database: 'ok' }), { status: 200 }),
       );
@@ -145,7 +166,7 @@ describe('ChatCentricShell', () => {
     fireEvent.keyDown(textarea, { key: 'Enter' });
 
     expect(screen.getByRole('log')).toHaveTextContent('Créer une demande Data Analyst');
-    expect(screen.getByRole('button', { name: /Ouvrir «/i })).toBeInTheDocument();
+    expect(await screen.findByRole('button', { name: /Ouvrir «/i })).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole('button', { name: 'Nouvelle conversation' }));
     expect(screen.getByRole('heading', { name: 'Bonjour, Nassim' })).toBeInTheDocument();
