@@ -26,7 +26,7 @@ class Settings(BaseSettings):
     database_url: str
     log_level: Literal["DEBUG", "INFO", "WARNING", "ERROR"] = "INFO"
 
-    # Authentification JWT & mode démo (BE-01)
+    # Authentification JWT & mode démo (BE-01 + socle agentique AI-01)
     jwt_secret: str = ""
     jwt_algorithm: Literal["HS256"] = "HS256"
     jwt_access_token_expire_minutes: int = Field(default=15, gt=0, le=60)
@@ -34,7 +34,7 @@ class Settings(BaseSettings):
     cookie_secure: bool = True
     demo_mode: bool = False
 
-    # Stockage sécurisé des documents (BE-07, toujours hors dossier public)
+    # Stockage sécurisé des documents (BE-07 & pipeline RAG AI-02, toujours hors dossier public)
     document_storage_dir: str = ""
 
     # Notifications Email SMTP / Mailpit (BE-09, canal candidat = email seul)
@@ -51,6 +51,20 @@ class Settings(BaseSettings):
 
     # CORS (liste d'origines séparées par des virgules ; wildcard interdit avec credentials)
     cors_origins: str = "http://localhost:5173"
+
+    # Configuration LLM & Embeddings (fournisseur OpenAI ou compatible : OpenRouter, Groq, Gemini…)
+    llm_provider: Literal["openai", "openai_compatible"] = "openai_compatible"
+    llm_api_key: str | None = None
+    llm_base_url: str | None = None
+    llm_fast_model: str = "gpt-4o-mini"
+    llm_smart_model: str = "gpt-4o"
+    llm_embedding_model: str = "text-embedding-3-small"
+    llm_temperature: float = 0.0
+    llm_timeout_seconds: float = 30.0
+    llm_max_retries: int = 1
+
+    # Checkpointer LangGraph (memory par défaut, interchangeable avec postgres)
+    assistant_checkpointer: Literal["memory"] = "memory"
 
     @property
     def is_production(self) -> bool:
