@@ -7,17 +7,31 @@ from recrutement_api.modules.demandes.models import (
     ModeVerification,
 )
 from recrutement_api.modules.demandes.schemas import (
+    DemandeCritereRead,
     DemandeDetailRead,
     FicheVersionRead,
 )
-from recrutement_api.modules.demandes.service import compute_rank_weights
+from recrutement_api.modules.demandes.service import (
+    compute_rank_weights,
+    get_demande_snapshot,
+    get_fiche_version_criteres,
+    list_demande_ids_by_department,
+    list_manager_demande_ids,
+    map_demande_departments,
+)
 
 __all__ = [
     "CritereCategorie",
     "DemandeCause",
+    "DemandeCritereRead",
     "DemandeDetailRead",
     "DemandeStatus",
     "FicheVersionRead",
     "ModeVerification",
     "compute_rank_weights",
+    "get_demande_snapshot",
+    "get_fiche_version_criteres",
+    "list_demande_ids_by_department",
+    "list_manager_demande_ids",
+    "map_demande_departments",
 ]

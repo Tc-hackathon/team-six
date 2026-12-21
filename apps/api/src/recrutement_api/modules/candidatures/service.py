@@ -803,3 +803,62 @@ def list_me_candidatures(
         page_size=bounded_size,
         total_pages=total_pages,
     )
+
+
+@dataclass(frozen=True, slots=True)
+class ChannelCandidatureStats:
+    """Agrégats d'efficacité par `canal_source` (consommés par `offres` / A3)."""
+
+    canal_source: CanalSource
+    nb_candidatures: int
+    nb_preselectionnees: int
+    nb_retenues: int
+
+
+_PRESELECTED_OR_FURTHER: frozenset[str] = frozenset(
+    {
+        StatutCandidature.PRESELECTIONNEE.value,
+        StatutCandidature.ENTRETIEN_PLANIFIE.value,
+        StatutCandidature.REPORT_A_TRAITER.value,
+        StatutCandidature.REPROGRAMME.value,
+        StatutCandidature.EVALUEE.value,
+        StatutCandidature.EN_DECISION.value,
+        StatutCandidature.RETENUE.value,
+        StatutCandidature.NON_RETENUE.value,
+    }
+)
+
+
+def get_channel_candidature_stats(
+    session: Session,
+    *,
+    offre_ids: Sequence[int] | None = None,
+) -> dict[CanalSource, ChannelCandidatureStats]:
+    """Agrège candidatures reçues, présélectionnées et retenues par `canal_source`."""
+    if offre_ids is not None and len(offre_ids) == 0:
+        return {}
+
+    stmt = select(_col(Candidature.canal_source), _col(Candidature.statut))
+    if offre_ids is not None:
+        stmt = stmt.where(_col(Candidature.offre_id).in_(offre_ids))
+
+    rows = session.exec(stmt).all()
+    totals: dict[CanalSource, list[int]] = {}
+    for raw_canal, raw_statut in rows:
+        canal = CanalSource(raw_canal)
+        counters = totals.setdefault(canal, [0, 0, 0])
+        counters[0] += 1
+        if raw_statut in _PRESELECTED_OR_FURTHER:
+            counters[1] += 1
+        if raw_statut == StatutCandidature.RETENUE.value:
+            counters[2] += 1
+
+    return {
+        canal: ChannelCandidatureStats(
+            canal_source=canal,
+            nb_candidatures=counts[0],
+            nb_preselectionnees=counts[1],
+            nb_retenues=counts[2],
+        )
+        for canal, counts in totals.items()
+    }
