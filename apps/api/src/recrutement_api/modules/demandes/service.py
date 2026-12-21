@@ -870,3 +870,55 @@ def create_new_version_post_validation(
         raise
 
     return _to_detail_read(session, demande)
+
+
+# ---------------------------------------------------------------------------
+# Helpers inter-modules en lecture seule (consommés par offres / audit / IA)
+# ---------------------------------------------------------------------------
+
+
+def get_demande_snapshot(session: Session, demande_id: int) -> DemandeDetailRead | None:
+    """Retourne le détail complet d'une demande pour contrôle inter-modules (sans import ORM)."""
+    demande = session.get(Demande, demande_id)
+    if demande is None:
+        return None
+    return _to_detail_read(session, demande)
+
+
+def get_fiche_version_criteres(
+    session: Session,
+    fiche_version_id: int,
+    *,
+    evaluable: bool | None = None,
+) -> list[DemandeCritereRead]:
+    """Retourne les critères ordonnés d'une `fiche_version_id`, filtrables par évaluabilité."""
+    stmt = select(DemandeCritere).where(DemandeCritere.fiche_version_id == fiche_version_id)
+    if evaluable is True:
+        stmt = stmt.where(col(DemandeCritere.mode_verification) != ModeVerification.CV.value)
+    elif evaluable is False:
+        stmt = stmt.where(col(DemandeCritere.mode_verification) == ModeVerification.CV.value)
+
+    rows = session.exec(stmt.order_by(col(DemandeCritere.rang).asc())).all()
+    return [_to_critere_read(row) for row in rows]
+
+
+def list_manager_demande_ids(session: Session, manager_id: int) -> list[int]:
+    """Retourne les identifiants de demandes appartenant au manager (scope ABAC)."""
+    rows = session.exec(select(Demande.id).where(Demande.manager_id == manager_id)).all()
+    return [row for row in rows if row is not None]
+
+
+def list_demande_ids_by_department(session: Session, department_id: int) -> list[int]:
+    """Retourne les identifiants de demandes rattachées à un département."""
+    rows = session.exec(select(Demande.id).where(Demande.department_id == department_id)).all()
+    return [row for row in rows if row is not None]
+
+
+def map_demande_departments(session: Session, demande_ids: Sequence[int]) -> dict[int, int]:
+    """Associe chaque `demande_id` à son `department_id` en une seule requête."""
+    if not demande_ids:
+        return {}
+    rows = session.exec(
+        select(Demande.id, Demande.department_id).where(col(Demande.id).in_(demande_ids))
+    ).all()
+    return {demande_id: dept_id for demande_id, dept_id in rows if demande_id is not None}
