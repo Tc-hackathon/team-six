@@ -2,7 +2,7 @@
 
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi import APIRouter, Depends, HTTPException, Query
 
 from recrutement_api.core.db import SessionDep
 from recrutement_api.modules.audit import service
@@ -17,15 +17,17 @@ from recrutement_api.modules.audit.schemas import (
     AuditTimelineResponse,
     TimelineSortOrder,
 )
+from recrutement_api.modules.auth import CurrentUserDep
 
 router = APIRouter(prefix="/audit", tags=["audit"])
 
 
-def get_current_actor() -> AuditActor:
-    """Dépendance d'authentification fail-closed tant que BE-01 (`auth`) n'est pas câblé."""
-    raise HTTPException(
-        status_code=status.HTTP_401_UNAUTHORIZED,
-        detail="Authentification requise.",
+def get_current_actor(current_user: CurrentUserDep) -> AuditActor:
+    """Résout l'acteur d'audit à partir du JWT authentifié (`auth.CurrentUserDep`)."""
+    return AuditActor(
+        user_id=current_user.id,
+        role=current_user.role.value,
+        email=current_user.email,
     )
 
 

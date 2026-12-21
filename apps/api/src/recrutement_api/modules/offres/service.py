@@ -1181,3 +1181,57 @@ def get_offre_notification_info(
         statut=offre_statut,
         is_closed=offre_statut in CLOSED_OFFRE_STATUSES,
     )
+
+
+@dataclass(frozen=True, slots=True)
+class OffreDecisionSnapshot:
+    """Projection complète d'une offre pour le module `decisions` (Étapes 8 & 9)."""
+
+    id: int
+    titre: str
+    nb_postes: int
+    statut: str
+    demande_id: int
+    manager_id: int | None
+    recruteur_id: int
+
+
+def get_offre_for_decision(session: Session, offre_id: int) -> OffreDecisionSnapshot | None:
+    """Retourne les métadonnées d'une offre nécessaires à la synthèse et décision finale."""
+    offre = session.get(Offre, offre_id)
+    if offre is None:
+        return None
+    info = get_offre_notification_info(session, offre_id)
+    titre = info.titre if info is not None else f"Offre #{offre_id}"
+    demande = get_demande_snapshot(session, offre.demande_id)
+    nb_postes = 1
+    manager_id: int | None = None
+    if demande is not None:
+        manager_id = demande.manager_id
+        for fv in demande.versions:
+            if fv.id == offre.fiche_version_id:
+                nb_postes = max(1, fv.nb_postes)
+                break
+        else:
+            if demande.versions:
+                nb_postes = max(1, demande.versions[-1].nb_postes)
+    return OffreDecisionSnapshot(
+        id=_require_id(offre.id, "offre"),
+        titre=titre,
+        nb_postes=nb_postes,
+        statut=offre.statut,
+        demande_id=offre.demande_id,
+        manager_id=manager_id,
+        recruteur_id=offre.recruteur_id,
+    )
+
+
+def update_offre_status_for_decision(session: Session, offre_id: int, new_status: str) -> None:
+    """Met à jour le statut d'une offre dans la transaction courante (`decisions`)."""
+    validated = OffreStatus(new_status)
+    offre = session.get(Offre, offre_id)
+    if offre is None:
+        return
+    offre.statut = validated.value
+    session.add(offre)
+    session.flush()

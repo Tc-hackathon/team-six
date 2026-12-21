@@ -1017,3 +1017,81 @@ def get_candidat_id_by_user_id(session: Session, user_id: int) -> int | None:
     """Retourne le `candidats.id` associé à un `users.id` (utilisé par `notifications`)."""
     row = session.exec(select(_col(Candidat.id)).where(_col(Candidat.user_id) == user_id)).first()
     return int(row) if row is not None else None
+
+
+@dataclass(frozen=True, slots=True)
+class CandidatureDecisionSnapshot:
+    """Projection légère d'une candidature pour le module `decisions` (Étape 9)."""
+
+    id: int
+    email: str
+    nom_complet: str
+    statut: str
+
+
+def list_candidates_for_decision(
+    session: Session,
+    offre_id: int,
+) -> list[CandidatureDecisionSnapshot]:
+    """Retourne toutes les candidatures d'une offre pour la clôture de décision finale."""
+    rows = session.exec(
+        select(Candidature, Candidat)
+        .join(Candidat, _col(Candidat.id) == _col(Candidature.candidat_id))
+        .where(_col(Candidature.offre_id) == offre_id)
+        .order_by(asc(_col(Candidature.id)))
+    ).all()
+    return [
+        CandidatureDecisionSnapshot(
+            id=_require_id(cand.id),
+            email=candidat.email,
+            nom_complet=f"{candidat.prenom} {candidat.nom}".strip(),
+            statut=cand.statut,
+        )
+        for cand, candidat in rows
+    ]
+
+
+def update_candidature_statuses_from_decision(
+    session: Session,
+    *,
+    offre_id: int,
+    retained_ids: Sequence[int],
+    rejected_ids: Sequence[int],
+) -> None:
+    """Met à jour les statuts `RETENUE` / `NON_RETENUE` dans la transaction de clôture."""
+    retained_set = set(retained_ids)
+    rejected_set = set(rejected_ids)
+    target_ids = sorted(retained_set | rejected_set)
+    if not target_ids:
+        return
+
+    rows = session.exec(
+        select(Candidature).where(
+            _col(Candidature.offre_id) == offre_id,
+            _col(Candidature.id).in_(target_ids),
+        )
+    ).all()
+    for cand in rows:
+        cid = _require_id(cand.id)
+        old_statut = cand.statut
+        new_statut = (
+            StatutCandidature.RETENUE.value
+            if cid in retained_set
+            else StatutCandidature.NON_RETENUE.value
+        )
+        if old_statut == new_statut:
+            continue
+        cand.statut = new_statut
+        session.add(cand)
+        session.add(
+            CandidatureTransition(
+                candidature_id=cid,
+                de=old_statut,
+                vers=new_statut,
+                motif_id=None,
+                commentaire="Statut mis à jour suite à la décision finale DRH/Manager.",
+                actor_id=None,
+                via_ia=False,
+            )
+        )
+    session.flush()

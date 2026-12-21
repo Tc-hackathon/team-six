@@ -13,10 +13,11 @@ from dataclasses import dataclass
 from decimal import Decimal
 from typing import Any, Protocol
 
-from fastapi import HTTPException, status
-from sqlmodel import Session
+from sqlmodel import Session, select
 
-from recrutement_api.modules.candidatures.models import CategorieCritere
+from recrutement_api.core.db import SessionDep
+from recrutement_api.modules.auth import CurrentUserDep, UserRole
+from recrutement_api.modules.candidatures.models import Candidat, CategorieCritere
 
 logger = logging.getLogger(__name__)
 
@@ -120,18 +121,68 @@ class EmptyCriteriaProvider:
         return ()
 
 
-def get_current_actor() -> ActorContext:
-    """Authentification fermée par défaut (à remplacer par BE-01 `get_current_user`)."""
-    raise HTTPException(
-        status_code=status.HTTP_401_UNAUTHORIZED,
-        detail="Authentification requise.",
-        headers={"WWW-Authenticate": "Bearer"},
+class DatabaseAuditAdapter:
+    """Adaptateur concret branché sur `audit.service.record_audit_event` (BE-02)."""
+
+    def record_event(
+        self,
+        session: Session,
+        *,
+        action: str,
+        entity_type: str,
+        entity_id: int,
+        actor: ActorContext,
+        old_status: str | None = None,
+        new_status: str | None = None,
+        motif: str | None = None,
+        demande_id: int | None = None,
+        offre_id: int | None = None,
+        fiche_version_id: int | None = None,
+        via_ia: bool = False,
+        metadata: Mapping[str, Any] | None = None,
+    ) -> None:
+        from recrutement_api.modules.audit import AuditActor, record_audit_event
+        from recrutement_api.modules.offres import get_offre_audit_context
+
+        resolved_demande_id = demande_id
+        if resolved_demande_id is None and offre_id is not None:
+            resolved_demande_id, _ = get_offre_audit_context(session, offre_id)
+
+        record_audit_event(
+            session,
+            action=action,
+            entity_type=entity_type,
+            entity_id=entity_id,
+            actor=AuditActor(user_id=actor.user_id, role=actor.role, email=actor.email),
+            old_status=old_status,
+            new_status=new_status,
+            motif=motif,
+            demande_id=resolved_demande_id,
+            offre_id=offre_id,
+            fiche_version_id=fiche_version_id,
+            via_ia=via_ia,
+            metadata=dict(metadata) if metadata else None,
+        )
+
+
+def get_current_actor(current_user: CurrentUserDep, session: SessionDep) -> ActorContext:
+    """Résout le contexte acteur depuis le JWT vérifié (`auth.CurrentUserDep`)."""
+    candidat_id: int | None = None
+    if current_user.role == UserRole.CANDIDAT:
+        row = session.exec(select(Candidat.id).where(Candidat.user_id == current_user.id)).first()
+        if row is not None:
+            candidat_id = int(row)
+    return ActorContext(
+        user_id=current_user.id,
+        role=current_user.role.value,
+        email=current_user.email,
+        candidat_id=candidat_id,
     )
 
 
 def get_audit_port() -> AuditPort:
-    """Dépendance du port d'audit (à remplacer par BE-02 `record_audit_event`)."""
-    return LoggingAuditAdapter()
+    """Dépendance du port d'audit branchée sur `audit_logs`."""
+    return DatabaseAuditAdapter()
 
 
 def get_criteria_provider() -> CriteriaProviderPort:

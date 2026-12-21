@@ -2591,3 +2591,28 @@ def get_entretien_notification_details(
             for s in slot_rows
         ),
     )
+
+
+def revoke_evaluator_assignments_for_offre(session: Session, offre_id: int) -> int:
+    """Révoque toutes les affectations évaluateurs actives d'une offre lors de sa clôture."""
+    entretien_ids = [
+        int(eid)
+        for eid in session.exec(select(Entretien.id).where(Entretien.offre_id == offre_id)).all()
+        if eid is not None
+    ]
+    if not entretien_ids:
+        return 0
+
+    active_values = [status_item.value for status_item in ACTIVE_ASSIGNMENT_STATUSES]
+    assignments = session.exec(
+        select(EvaluationAssignment).where(
+            col(EvaluationAssignment.entretien_id).in_(entretien_ids),
+            col(EvaluationAssignment.status).in_(active_values),
+        )
+    ).all()
+    for assign in assignments:
+        assign.status = EvaluationAssignmentStatus.REVOQUEE.value
+        session.add(assign)
+    if assignments:
+        session.flush()
+    return len(assignments)
