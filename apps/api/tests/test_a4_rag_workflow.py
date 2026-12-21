@@ -29,6 +29,7 @@ from sqlalchemy import delete, func, text
 from sqlmodel import Session
 
 from recrutement_api.core.db import get_engine
+from recrutement_api.modules.assistant.context import AgentUserContext
 from recrutement_api.modules.assistant.graphs.rag_workflow import (
     CandidatRetenu,
     CitationRAG,
@@ -518,6 +519,8 @@ def test_a4_citation_verification_retries_once_and_strips_persistent_faulty_cita
 # ---------------------------------------------------------------------------
 
 _TEST_DOC_IDS = (920001, 920002, 920003, 920004, 920005)
+_TEST_CAND_IDS = (601, 602, 603, 604, 605)
+_TEST_CANDIDAT_IDS = (920601, 920602, 920603, 920604, 920605)
 
 
 @pytest.fixture
@@ -547,7 +550,79 @@ def pg_rag_dataset() -> Iterator[tuple[Session, dict[str, int], SemanticDetermin
                 DocumentChunk.document_id.in_(_TEST_DOC_IDS)  # type: ignore[union-attr]
             )
         )
+        session.execute(
+            text("DELETE FROM documents WHERE id = ANY(:ids)"),
+            {"ids": list(_TEST_DOC_IDS)},
+        )
+        session.execute(
+            text("DELETE FROM candidatures WHERE id = ANY(:ids)"),
+            {"ids": list(_TEST_CAND_IDS)},
+        )
+        session.execute(
+            text("DELETE FROM candidats WHERE id = ANY(:ids)"),
+            {"ids": list(_TEST_CANDIDAT_IDS)},
+        )
         session.commit()
+
+    def _seed_fk_parents(session: Session) -> None:
+        """Insère les lignes parentes exigées par les contraintes FK de la migration 0008."""
+        rows = (
+            (920601, 601, 142, 920001, "RESEAU_PRO", "Nadia", "Banque"),
+            (920602, 602, 142, 920002, "PLATEFORME", "Karim", "Formation"),
+            (920603, 603, 142, 920003, "INTERNE", "Sami", "Design"),
+            (920604, 604, 199, 920004, "CABINET", "Yasmine", "Cloturee"),
+            (920605, 605, 142, 920005, "INTERNE", "Amine", "RRF"),
+        )
+        for candidat_id, cand_id, offre_id, doc_id, canal, prenom, nom in rows:
+            session.execute(
+                text(
+                    """
+                    INSERT INTO candidats (id, email, nom, prenom)
+                    VALUES (:cid, :email, :nom, :prenom)
+                    """
+                ),
+                {
+                    "cid": candidat_id,
+                    "email": f"a4.rag.{candidat_id}@example.test",
+                    "nom": nom,
+                    "prenom": prenom,
+                },
+            )
+            session.execute(
+                text(
+                    """
+                    INSERT INTO candidatures (id, candidat_id, offre_id, canal_source, statut)
+                    VALUES (:cand_id, :cid, :offre_id, :canal, 'RECUE')
+                    """
+                ),
+                {
+                    "cand_id": cand_id,
+                    "cid": candidat_id,
+                    "offre_id": offre_id,
+                    "canal": canal,
+                },
+            )
+            session.execute(
+                text(
+                    """
+                    INSERT INTO documents (
+                        id, candidature_id, type, nom_fichier, chemin_stockage,
+                        mime, taille_octets, sha256
+                    )
+                    VALUES (
+                        :doc_id, :cand_id, 'cv', :fname, :storage_key,
+                        'application/pdf', 256, :sha
+                    )
+                    """
+                ),
+                {
+                    "doc_id": doc_id,
+                    "cand_id": cand_id,
+                    "fname": f"a4_cv_{doc_id}.pdf",
+                    "storage_key": f"a4/test/{doc_id:032d}.pdf",
+                    "sha": f"{doc_id:064d}",
+                },
+            )
 
     def _insert_chunk(
         session: Session,
@@ -583,6 +658,7 @@ def pg_rag_dataset() -> Iterator[tuple[Session, dict[str, int], SemanticDetermin
 
     with Session(engine) as session:
         _cleanup(session)
+        _seed_fk_parents(session)
 
         # Nadia (601) — Vrai projet bancaire Power BI (offre active 142)
         nadia_chunk_id = _insert_chunk(
@@ -1055,3 +1131,35 @@ def test_hybrid_rrf_ranks_dual_signal_highest_and_caps_top_12(
     plan_text = "\n".join(str(line) for line in plan_rows)
     assert "CTE allowed_chunks" in plan_text
     assert "candidature_id = ANY" in plan_text
+
+
+def test_a4_interop_with_ai01_agent_user_context_and_be07_abac(
+    pg_rag_dataset: tuple[Session, dict[str, int], SemanticDeterministicEmbedder],
+) -> None:
+    """Vérifie l'interopérabilité directe AI-01 (`AgentUserContext`) + BE-07 ABAC + graphe A4."""
+    session, _chunk_ids, embedder = pg_rag_dataset
+
+    # Un évaluateur sans assignation active obtient [] via BE-07 -> NOT_FOUND sans appel LLM.
+    evaluateur_ctx = AgentUserContext(
+        user_id=999999,
+        role="evaluateur",
+        department_id=2,
+        jwt_or_session="jwt-test-token",
+    )
+    compiled = build_a4_rag_graph(
+        llm_fast=ScriptedChatModel([]),
+        llm_smart=ScriptedChatModel([]),
+        embedder=embedder,
+    )
+    final_state = compiled.invoke(
+        {"question": "Projets bancaires Power BI ?"},
+        config={
+            "configurable": evaluateur_ctx.to_langgraph_configurable(
+                "thread-a4-interop",
+                session=session,
+            )
+        },
+    )
+    assert final_state["status"] == "NOT_FOUND"
+    assert final_state["perimetre"] == []
+    assert final_state["passages"] == []

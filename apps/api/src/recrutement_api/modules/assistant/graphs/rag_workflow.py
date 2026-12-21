@@ -684,7 +684,17 @@ def _default_access_scope_resolver(session: Session, user: Any) -> list[int]:
             "`recrutement_api.modules.documents.service.get_accessible_candidature_ids` est "
             "introuvable."
         )
-    raw_ids = fn(session, user)
+    normalized_user = user
+    if isinstance(user, dict):
+        raw_uid = user.get("user_id", user.get("id"))
+        raw_role = user.get("role")
+        if isinstance(raw_uid, int) and not isinstance(raw_uid, bool) and raw_role is not None:
+            normalized_user = RagUserContext(
+                user_id=raw_uid,
+                role=str(raw_role),
+                department_id=user.get("department_id"),
+            )
+    raw_ids = fn(session, normalized_user)
     return sorted({int(cid) for cid in raw_ids})
 
 
@@ -837,7 +847,7 @@ def _invoke_structured[TModel: BaseModel](
 
 
 def _extract_runtime_deps(config: RunnableConfig) -> tuple[Session, Any]:
-    """Extrait `session` et `user` depuis `config['configurable']` (jamais depuis le prompt)."""
+    """Extrait `session` et `user` (ou `agent_user_context` AI-01) depuis `configurable`."""
     configurable = config.get("configurable") if isinstance(config, dict) else None
     if not isinstance(configurable, dict):
         raise RagWorkflowError(
@@ -845,11 +855,14 @@ def _extract_runtime_deps(config: RunnableConfig) -> tuple[Session, Any]:
         )
     session = configurable.get("session")
     user = configurable.get("user")
+    if user is None:
+        user = configurable.get("agent_user_context")
     if session is None:
         raise RagWorkflowError("`configurable['session']` est obligatoire pour exécuter A4.")
     if user is None:
         raise RagWorkflowError(
-            "`configurable['user']` (dérivé du JWT) est obligatoire pour exécuter A4."
+            "`configurable['user']` ou `configurable['agent_user_context']` (dérivé du JWT) "
+            "est obligatoire pour exécuter A4."
         )
     return session, user
 
@@ -1370,6 +1383,7 @@ def run_a4_rag_workflow(
     configurable: dict[str, Any] = {
         "session": session,
         "user": user,
+        "agent_user_context": user,
     }
     if thread_id is not None:
         configurable["thread_id"] = thread_id

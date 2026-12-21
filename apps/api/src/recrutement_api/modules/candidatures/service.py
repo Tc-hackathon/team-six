@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import math
-from collections.abc import Mapping, Sequence
+from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
@@ -803,3 +803,295 @@ def list_me_candidatures(
         page_size=bounded_size,
         total_pages=total_pages,
     )
+
+
+@dataclass(frozen=True, slots=True)
+class ChannelCandidatureStats:
+    """Agrégats d'efficacité par `canal_source` (consommés par `offres` / A3)."""
+
+    canal_source: CanalSource
+    nb_candidatures: int
+    nb_preselectionnees: int
+    nb_retenues: int
+
+
+_PRESELECTED_OR_FURTHER: frozenset[str] = frozenset(
+    {
+        StatutCandidature.PRESELECTIONNEE.value,
+        StatutCandidature.ENTRETIEN_PLANIFIE.value,
+        StatutCandidature.REPORT_A_TRAITER.value,
+        StatutCandidature.REPROGRAMME.value,
+        StatutCandidature.EVALUEE.value,
+        StatutCandidature.EN_DECISION.value,
+        StatutCandidature.RETENUE.value,
+        StatutCandidature.NON_RETENUE.value,
+    }
+)
+
+
+def get_channel_candidature_stats(
+    session: Session,
+    *,
+    offre_ids: Sequence[int] | None = None,
+) -> dict[CanalSource, ChannelCandidatureStats]:
+    """Agrège candidatures reçues, présélectionnées et retenues par `canal_source`."""
+    if offre_ids is not None and len(offre_ids) == 0:
+        return {}
+
+    stmt = select(_col(Candidature.canal_source), _col(Candidature.statut))
+    if offre_ids is not None:
+        stmt = stmt.where(_col(Candidature.offre_id).in_(offre_ids))
+
+    rows = session.exec(stmt).all()
+    totals: dict[CanalSource, list[int]] = {}
+    for raw_canal, raw_statut in rows:
+        canal = CanalSource(raw_canal)
+        counters = totals.setdefault(canal, [0, 0, 0])
+        counters[0] += 1
+        if raw_statut in _PRESELECTED_OR_FURTHER:
+            counters[1] += 1
+        if raw_statut == StatutCandidature.RETENUE.value:
+            counters[2] += 1
+
+    return {
+        canal: ChannelCandidatureStats(
+            canal_source=canal,
+            nb_candidatures=counts[0],
+            nb_preselectionnees=counts[1],
+            nb_retenues=counts[2],
+        )
+        for canal, counts in totals.items()
+    }
+
+
+@dataclass(frozen=True, slots=True)
+class CandidatureAccessSnapshot:
+    """Projection légère d'une candidature pour les contrôles ABAC (`documents` / RAG)."""
+
+    id: int
+    offre_id: int
+    candidat_id: int
+    candidat_user_id: int | None
+    statut: StatutCandidature
+    canal_source: CanalSource
+
+
+def get_candidature_access_snapshot(
+    session: Session,
+    candidature_id: int,
+) -> CandidatureAccessSnapshot | None:
+    """Retourne les métadonnées ABAC d'une candidature sans exposer son modèle ORM."""
+    row = session.exec(
+        select(Candidature, Candidat)
+        .join(Candidat, _col(Candidat.id) == _col(Candidature.candidat_id))
+        .where(_col(Candidature.id) == candidature_id)
+    ).first()
+    if row is None:
+        return None
+    cand, candidat = row
+    return CandidatureAccessSnapshot(
+        id=_require_id(cand.id),
+        offre_id=cand.offre_id,
+        candidat_id=_require_id(candidat.id),
+        candidat_user_id=candidat.user_id,
+        statut=StatutCandidature(cand.statut),
+        canal_source=CanalSource(cand.canal_source),
+    )
+
+
+def list_candidature_ids_by_scope(
+    session: Session,
+    *,
+    offre_ids: Sequence[int] | None = None,
+    statuts: Collection[StatutCandidature] | None = None,
+    candidat_user_id: int | None = None,
+    candidature_ids: Sequence[int] | None = None,
+    candidature_id: int | None = None,
+) -> list[int]:
+    """Retourne les identifiants de candidatures correspondant aux filtres ABAC."""
+    if offre_ids is not None and len(offre_ids) == 0:
+        return []
+    if statuts is not None and len(statuts) == 0:
+        return []
+    if candidature_ids is not None and len(candidature_ids) == 0:
+        return []
+
+    stmt = select(_col(Candidature.id))
+    if candidat_user_id is not None:
+        stmt = stmt.join(Candidat, _col(Candidat.id) == _col(Candidature.candidat_id)).where(
+            _col(Candidat.user_id) == candidat_user_id
+        )
+    if offre_ids is not None:
+        stmt = stmt.where(_col(Candidature.offre_id).in_(offre_ids))
+    if statuts is not None:
+        statut_values = [item.value for item in statuts]
+        stmt = stmt.where(_col(Candidature.statut).in_(statut_values))
+    if candidature_ids is not None:
+        stmt = stmt.where(_col(Candidature.id).in_(candidature_ids))
+    if candidature_id is not None:
+        stmt = stmt.where(_col(Candidature.id) == candidature_id)
+
+    rows = session.exec(stmt.order_by(asc(_col(Candidature.id)))).all()
+    return [int(row) for row in rows if row is not None]
+
+
+@dataclass(frozen=True, slots=True)
+class CandidatureInterviewContext:
+    """Contexte complet d'une candidature pour la planification d'entretien (BE-08)."""
+
+    id: int
+    offre_id: int
+    candidat_id: int
+    candidat_user_id: int | None
+    candidat_email: str
+    candidat_nom: str
+    candidat_prenom: str
+    statut: StatutCandidature
+
+
+def get_candidature_interview_context(
+    session: Session,
+    candidature_id: int,
+) -> CandidatureInterviewContext | None:
+    """Retourne les informations candidat + offre d'une candidature sans exposer son ORM."""
+    row = session.exec(
+        select(Candidature, Candidat)
+        .join(Candidat, _col(Candidat.id) == _col(Candidature.candidat_id))
+        .where(_col(Candidature.id) == candidature_id)
+    ).first()
+    if row is None:
+        return None
+    cand, candidat = row
+    return CandidatureInterviewContext(
+        id=_require_id(cand.id),
+        offre_id=cand.offre_id,
+        candidat_id=_require_id(candidat.id),
+        candidat_user_id=candidat.user_id,
+        candidat_email=candidat.email,
+        candidat_nom=candidat.nom,
+        candidat_prenom=candidat.prenom,
+        statut=StatutCandidature(cand.statut),
+    )
+
+
+def sync_candidature_status_from_entretien(
+    session: Session,
+    *,
+    candidature_id: int,
+    target_status: StatutCandidature,
+    actor_id: int | None,
+    commentaire: str | None = None,
+    via_ia: bool = False,
+) -> tuple[StatutCandidature, StatutCandidature] | None:
+    """Synchronise le statut d'une candidature depuis `entretiens` dans la transaction courante.
+
+    N'effectue aucun `commit()` (uniquement `flush()`) afin de garantir l'atomicité métier.
+    """
+    candidature = session.get(Candidature, candidature_id)
+    if candidature is None:
+        return None
+
+    current_status = StatutCandidature(candidature.statut)
+    if current_status == target_status:
+        return None
+    if target_status not in ALLOWED_TRANSITIONS[current_status]:
+        return None
+
+    candidature.statut = target_status.value
+    transition = CandidatureTransition(
+        candidature_id=candidature_id,
+        de=current_status.value,
+        vers=target_status.value,
+        motif_id=None,
+        commentaire=commentaire.strip() if commentaire and commentaire.strip() else None,
+        actor_id=actor_id,
+        via_ia=via_ia,
+    )
+    session.add(candidature)
+    session.add(transition)
+    session.flush()
+    return current_status, target_status
+
+
+def get_candidat_id_by_user_id(session: Session, user_id: int) -> int | None:
+    """Retourne le `candidats.id` associé à un `users.id` (utilisé par `notifications`)."""
+    row = session.exec(select(_col(Candidat.id)).where(_col(Candidat.user_id) == user_id)).first()
+    return int(row) if row is not None else None
+
+
+@dataclass(frozen=True, slots=True)
+class CandidatureDecisionSnapshot:
+    """Projection légère d'une candidature pour le module `decisions` (Étape 9)."""
+
+    id: int
+    email: str
+    nom_complet: str
+    statut: str
+
+
+def list_candidates_for_decision(
+    session: Session,
+    offre_id: int,
+) -> list[CandidatureDecisionSnapshot]:
+    """Retourne toutes les candidatures d'une offre pour la clôture de décision finale."""
+    rows = session.exec(
+        select(Candidature, Candidat)
+        .join(Candidat, _col(Candidat.id) == _col(Candidature.candidat_id))
+        .where(_col(Candidature.offre_id) == offre_id)
+        .order_by(asc(_col(Candidature.id)))
+    ).all()
+    return [
+        CandidatureDecisionSnapshot(
+            id=_require_id(cand.id),
+            email=candidat.email,
+            nom_complet=f"{candidat.prenom} {candidat.nom}".strip(),
+            statut=cand.statut,
+        )
+        for cand, candidat in rows
+    ]
+
+
+def update_candidature_statuses_from_decision(
+    session: Session,
+    *,
+    offre_id: int,
+    retained_ids: Sequence[int],
+    rejected_ids: Sequence[int],
+) -> None:
+    """Met à jour les statuts `RETENUE` / `NON_RETENUE` dans la transaction de clôture."""
+    retained_set = set(retained_ids)
+    rejected_set = set(rejected_ids)
+    target_ids = sorted(retained_set | rejected_set)
+    if not target_ids:
+        return
+
+    rows = session.exec(
+        select(Candidature).where(
+            _col(Candidature.offre_id) == offre_id,
+            _col(Candidature.id).in_(target_ids),
+        )
+    ).all()
+    for cand in rows:
+        cid = _require_id(cand.id)
+        old_statut = cand.statut
+        new_statut = (
+            StatutCandidature.RETENUE.value
+            if cid in retained_set
+            else StatutCandidature.NON_RETENUE.value
+        )
+        if old_statut == new_statut:
+            continue
+        cand.statut = new_statut
+        session.add(cand)
+        session.add(
+            CandidatureTransition(
+                candidature_id=cid,
+                de=old_statut,
+                vers=new_statut,
+                motif_id=None,
+                commentaire="Statut mis à jour suite à la décision finale DRH/Manager.",
+                actor_id=None,
+                via_ia=False,
+            )
+        )
+    session.flush()

@@ -20,6 +20,7 @@ from sqlalchemy import (
     text,
 )
 from sqlalchemy.dialects.postgresql import ARRAY, TSVECTOR
+from sqlalchemy.orm import registry as sa_registry
 from sqlmodel import Field, SQLModel
 
 EMBEDDING_DIMENSION = 1536
@@ -31,12 +32,21 @@ EXPERIENCE_TYPES: tuple[str, ...] = (
     "stage",
 )
 
+# Registre SQLAlchemy isolé de `SQLModel.metadata` : les tables canoniques `document_chunks`
+# et `experience_extraite` sont gérées et migrées par `modules/documents` (BE-07 / 0008),
+# évitant toute collision lors d'`import_models()` tout en préservant l'isolation modulaire.
+_RAG_REGISTRY = sa_registry()
+
+
+class _RagSQLModel(SQLModel, registry=_RAG_REGISTRY):
+    """Base SQLModel isolée pour les accès ORM du pipeline RAG."""
+
 
 def _utcnow() -> datetime:
     return datetime.now(UTC)
 
 
-class DocumentChunk(SQLModel, table=True):
+class DocumentChunk(_RagSQLModel, table=True):
     """Passage de document indexé pour la recherche hybride (vecteurs + plein texte français).
 
     Les colonnes `offre_id`, `candidature_id` et `canal_source` sont dénormalisées afin que le
@@ -106,7 +116,7 @@ class DocumentChunk(SQLModel, table=True):
     )
 
 
-class ExperienceExtraite(SQLModel, table=True):
+class ExperienceExtraite(_RagSQLModel, table=True):
     """Expérience, formation, projet ou stage extrait à l'import du CV.
 
     Permet au RAG et à la présélection de distinguer formellement une expérience professionnelle

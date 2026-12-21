@@ -30,3 +30,6 @@ coverage/
 .DS_Store
 Thumbs.db
 *.log
+
+# Stockage local prive des documents (jamais versionne)
+var/

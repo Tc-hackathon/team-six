@@ -312,7 +312,7 @@ def _resolve_document_pages(
             storage_root = (
                 base_storage_dir
                 if base_storage_dir is not None
-                else Path(get_settings().documents_storage_dir)
+                else get_settings().document_storage_path
             )
             file_path = storage_root / file_path
         return extract_pdf_pages(file_path)

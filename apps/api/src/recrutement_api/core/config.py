@@ -10,7 +10,10 @@ from pydantic import Field, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 # src/recrutement_api/core/config.py -> racine du dépôt (le .env est partagé avec docker compose).
-ROOT_ENV_FILE = Path(__file__).resolve().parents[5] / ".env"
+REPO_ROOT = Path(__file__).resolve().parents[5]
+ROOT_ENV_FILE = REPO_ROOT / ".env"
+DEFAULT_DOCUMENT_STORAGE_DIR = REPO_ROOT / "var" / "documents"
+PUBLIC_WEB_DIR = REPO_ROOT / "apps" / "web" / "public"
 
 MIN_JWT_SECRET_LENGTH = 32
 logger = logging.getLogger(__name__)
@@ -22,9 +25,8 @@ class Settings(BaseSettings):
     app_env: Literal["development", "test", "production"] = "development"
     database_url: str
     log_level: Literal["DEBUG", "INFO", "WARNING", "ERROR"] = "INFO"
-    documents_storage_dir: str = "./storage/documents"
 
-    # Authentification JWT & mode démo (BE-01)
+    # Authentification JWT & mode démo (BE-01 + socle agentique AI-01)
     jwt_secret: str = ""
     jwt_algorithm: Literal["HS256"] = "HS256"
     jwt_access_token_expire_minutes: int = Field(default=15, gt=0, le=60)
@@ -32,8 +34,37 @@ class Settings(BaseSettings):
     cookie_secure: bool = True
     demo_mode: bool = False
 
+    # Stockage sécurisé des documents (BE-07 & pipeline RAG AI-02, toujours hors dossier public)
+    document_storage_dir: str = ""
+
+    # Notifications Email SMTP / Mailpit (BE-09, canal candidat = email seul)
+    smtp_host: str = "127.0.0.1"
+    smtp_port: int = Field(default=1025, gt=0, le=65535)
+    smtp_user: str = ""
+    smtp_password: str = ""
+    smtp_use_tls: bool = False
+    smtp_use_ssl: bool = False
+    smtp_from_email: str = "recrutement@doxa.local"
+    smtp_from_name: str = "Doxa Recrutement"
+    smtp_timeout_seconds: float = Field(default=5.0, gt=0, le=30)
+    app_public_base_url: str = "http://localhost:5173"
+
     # CORS (liste d'origines séparées par des virgules ; wildcard interdit avec credentials)
     cors_origins: str = "http://localhost:5173"
+
+    # Configuration LLM & Embeddings (fournisseur OpenAI ou compatible : OpenRouter, Groq, Gemini…)
+    llm_provider: Literal["openai", "openai_compatible"] = "openai_compatible"
+    llm_api_key: str | None = None
+    llm_base_url: str | None = None
+    llm_fast_model: str = "gpt-4o-mini"
+    llm_smart_model: str = "gpt-4o"
+    llm_embedding_model: str = "text-embedding-3-small"
+    llm_temperature: float = 0.0
+    llm_timeout_seconds: float = 30.0
+    llm_max_retries: int = 1
+
+    # Checkpointer LangGraph (memory par défaut, interchangeable avec postgres)
+    assistant_checkpointer: Literal["memory"] = "memory"
 
     @property
     def is_production(self) -> bool:
@@ -43,6 +74,13 @@ class Settings(BaseSettings):
     def cors_origins_list(self) -> list[str]:
         return [origin.strip() for origin in self.cors_origins.split(",") if origin.strip()]
 
+    @property
+    def document_storage_path(self) -> Path:
+        raw = self.document_storage_dir.strip()
+        if raw:
+            return Path(raw).expanduser().resolve()
+        return DEFAULT_DOCUMENT_STORAGE_DIR.resolve()
+
     @model_validator(mode="after")
     def _validate_security_settings(self) -> "Settings":
         if "*" in self.cors_origins_list:
@@ -50,6 +88,25 @@ class Settings(BaseSettings):
 
         if self.is_production and self.demo_mode:
             raise ValueError("DEMO_MODE ne peut pas être activé en production.")
+
+        if self.document_storage_path.is_relative_to(PUBLIC_WEB_DIR.resolve()):
+            raise ValueError(
+                "DOCUMENT_STORAGE_DIR ne doit jamais pointer vers un dossier public web."
+            )
+
+        if self.smtp_use_tls and self.smtp_use_ssl:
+            raise ValueError(
+                "SMTP_USE_TLS et SMTP_USE_SSL ne peuvent pas être activés simultanément."
+            )
+
+        for field_name, value in (
+            ("SMTP_HOST", self.smtp_host),
+            ("SMTP_FROM_EMAIL", self.smtp_from_email),
+            ("SMTP_FROM_NAME", self.smtp_from_name),
+            ("APP_PUBLIC_BASE_URL", self.app_public_base_url),
+        ):
+            if "\r" in value or "\n" in value:
+                raise ValueError(f"{field_name} ne doit pas contenir de saut de ligne.")
 
         if not self.jwt_secret:
             if self.is_production:
