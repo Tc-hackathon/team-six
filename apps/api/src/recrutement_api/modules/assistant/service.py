@@ -37,6 +37,13 @@ from recrutement_api.modules.assistant.logging_service import (
     record_run_step,
 )
 from recrutement_api.modules.assistant.models import Conversation, IaFeedback, Message
+from recrutement_api.modules.assistant.pending_actions import (
+    PendingActionConflictError,
+    PendingActionForbiddenError,
+    PendingActionNotFoundError,
+    approve_pending_action,
+    reject_pending_action,
+)
 from recrutement_api.modules.assistant.schemas import (
     ActionApprovalRequest,
     ActionApprovalResponse,
@@ -246,52 +253,160 @@ def handle_action_approval(
     action_id: str,
     payload: ActionApprovalRequest,
 ) -> ActionApprovalResponse:
-    """Traite la validation/rejet humain sur une action en attente (`interrupt()`).
+    """Traite la validation/rejet humain sur une `action_en_attente` (`interrupt()`).
 
-    La persistance complète `action_en_attente` arrive dans AI-05 (#25). Ce point d'entrée
-    socle vérifie l'authentification, journalise la tentative dans `ai_run_logs` et retourne
-    une erreur explicite 404 pour toute action inconnue (zéro écriture silencieuse).
+    Garantit :
+    - Vérification `user.id == action.user_id` et re-vérification RBAC (403 sinon).
+    - Idempotence et expiration 15 min (409 Conflict si déjà consommée/annulée/expirée).
+    - Zéro écriture métier en cas de refus (`reject`).
+    - Journalisation dans `ai_run_logs` et `audit_logs` (`via_ia=True`) sur confirmation.
     """
     disable_external_tracing()
     run_id = uuid4().hex
 
-    record_run_step(
-        session,
-        run_id=run_id,
-        conversation_id=None,
-        user_id=context.user_id,
-        assistant="A6",
-        node="action_approval",
-        tool_name=f"approve:{action_id}",
-        input_summary={"action_id": action_id, "decision": payload.decision},
-        output_summary={"status": "NOT_FOUND"},
-        status="NOT_FOUND",
-    )
+    try:
+        if payload.decision == "approve":
+            result = approve_pending_action(
+                session,
+                context=context,
+                action_id=action_id,
+                comment=payload.comment,
+            )
+            record_run_step(
+                session,
+                run_id=run_id,
+                conversation_id=result.action.conversation_id,
+                user_id=context.user_id,
+                assistant="A6",
+                node="action_approval",
+                tool_name=result.action.tool_name,
+                input_summary={"action_id": action_id, "decision": payload.decision},
+                output_summary={
+                    "status": "CONFIRMEE",
+                    "audit_log_id": result.audit_log_id,
+                },
+                status="OK",
+            )
+            return ActionApprovalResponse(
+                action_id=action_id,
+                status="CONFIRMEE",
+                message=f"Action '{result.action.tool_name}' confirmée et exécutée avec succès.",
+                run_id=run_id,
+                ui_blocks=[],
+            )
 
-    alert = StatusAlertCardBlock(
-        props=StatusAlertCardProps(
-            code="NOT_FOUND",
-            severity="warning",
-            title="Action en attente introuvable",
-            reason=(
-                f"Aucune action en attente active ne correspond à l'identifiant '{action_id}'. "
-                "L'action a peut-être déjà été consommée ou a expiré (15 min)."
-            ),
-            recommended_actions=[
-                "Relancer la demande dans le chat pour générer une nouvelle proposition."
-            ],
-        )
-    )
-    raise HTTPException(
-        status_code=status.HTTP_404_NOT_FOUND,
-        detail=ActionApprovalResponse(
+        action = reject_pending_action(
+            session,
+            context=context,
             action_id=action_id,
-            status="NOT_FOUND",
-            message=alert.props.reason,
+            comment=payload.comment,
+        )
+        record_run_step(
+            session,
             run_id=run_id,
-            ui_blocks=[alert],
-        ).model_dump(mode="json"),
-    )
+            conversation_id=action.conversation_id,
+            user_id=context.user_id,
+            assistant="A6",
+            node="action_approval",
+            tool_name=action.tool_name,
+            input_summary={"action_id": action_id, "decision": payload.decision},
+            output_summary={"status": "ANNULEE"},
+            status="OK",
+        )
+        return ActionApprovalResponse(
+            action_id=action_id,
+            status="ANNULEE",
+            message=f"Action '{action.tool_name}' annulée. Aucune écriture n'a été effectuée.",
+            run_id=run_id,
+            ui_blocks=[],
+        )
+    except PendingActionNotFoundError as exc:
+        record_run_step(
+            session,
+            run_id=run_id,
+            conversation_id=None,
+            user_id=context.user_id,
+            assistant="A6",
+            node="action_approval",
+            tool_name=f"approve:{action_id}",
+            input_summary={"action_id": action_id, "decision": payload.decision},
+            output_summary={"status": "NOT_FOUND"},
+            status="NOT_FOUND",
+        )
+        alert = StatusAlertCardBlock(
+            props=StatusAlertCardProps(
+                code="NOT_FOUND",
+                severity="warning",
+                title="Action en attente introuvable",
+                reason=exc.message,
+                recommended_actions=[
+                    "Relancer la demande dans le chat pour générer une nouvelle proposition."
+                ],
+            )
+        )
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=ActionApprovalResponse(
+                action_id=action_id,
+                status="NOT_FOUND",
+                message=exc.message,
+                run_id=run_id,
+                ui_blocks=[alert],
+            ).model_dump(mode="json"),
+        ) from exc
+    except PendingActionForbiddenError as exc:
+        record_run_step(
+            session,
+            run_id=run_id,
+            conversation_id=None,
+            user_id=context.user_id,
+            assistant="A6",
+            node="action_approval",
+            tool_name=f"approve:{action_id}",
+            input_summary={"action_id": action_id, "decision": payload.decision},
+            output_summary={"status": "FORBIDDEN"},
+            status="FORBIDDEN",
+            error_message=exc.message,
+        )
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail=exc.message,
+        ) from exc
+    except PendingActionConflictError as exc:
+        record_run_step(
+            session,
+            run_id=run_id,
+            conversation_id=None,
+            user_id=context.user_id,
+            assistant="A6",
+            node="action_approval",
+            tool_name=f"approve:{action_id}",
+            input_summary={"action_id": action_id, "decision": payload.decision},
+            output_summary={"status": exc.current_status},
+            status=exc.current_status,
+            error_message=exc.message,
+        )
+        alert = StatusAlertCardBlock(
+            props=StatusAlertCardProps(
+                code="CONFLICT",
+                severity="warning",
+                title="Action déjà traitée ou expirée",
+                reason=exc.message,
+                recommended_actions=[
+                    "Relancer la demande dans le chat si vous souhaitez créer une nouvelle action."
+                ],
+            )
+        )
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=ActionApprovalResponse(
+                action_id=action_id,
+                status=exc.current_status,
+                message=exc.message,
+                run_id=run_id,
+                ui_blocks=[alert],
+            ).model_dump(mode="json"),
+        ) from exc
 
 
 def get_run_detail(
