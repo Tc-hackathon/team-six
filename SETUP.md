@@ -71,6 +71,8 @@ python -c "import secrets; print(secrets.token_urlsafe(24))"
 | `LLM_TIMEOUT_SECONDS` | Délai maximal d'un appel LLM (secondes) | `30.0` |
 | `LLM_MAX_RETRIES` | Nombre de relances réseau du client LLM | `1` |
 | `ASSISTANT_CHECKPOINTER` | Backend du checkpointer LangGraph (`memory`) | `memory` |
+| `VITE_DEMO_MODE` | Active le sélecteur « Changer de persona (Démo) » et le raccourci Mailpit côté front (`apps/web/.env`) | `false` (`true` uniquement en démo locale) |
+| `VITE_MAILPIT_URL` | URL de l'interface Mailpit affichée dans le raccourci démo côté front | `http://localhost:8025` |
 
 > **Confidentialité IA (zéro LangSmith)** : aucune trace n'est envoyée vers un service externe. Toutes les étapes d'exécution sont enregistrées localement dans la table PostgreSQL `ai_run_logs`.
 

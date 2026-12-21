@@ -1,14 +1,27 @@
-import { createBrowserRouter } from 'react-router';
+import { Navigate, createBrowserRouter } from 'react-router';
 
-import { AppShell } from './AppShell';
-import { HomePage } from './HomePage';
 import { RouteError } from './RouteError';
+import { CandidateGate, GuestGate, SessionGate } from './RouteGuards';
 
 export const router = createBrowserRouter([
   {
-    path: '/',
-    element: <AppShell />,
+    path: '/login',
+    element: <GuestGate />,
     errorElement: <RouteError />,
-    children: [{ index: true, element: <HomePage /> }],
+  },
+  {
+    path: '/candidat',
+    element: <CandidateGate />,
+    errorElement: <RouteError />,
+  },
+  {
+    path: '/',
+    element: <SessionGate />,
+    errorElement: <RouteError />,
+  },
+  {
+    path: '*',
+    element: <Navigate to="/" replace />,
+    errorElement: <RouteError />,
   },
 ]);
