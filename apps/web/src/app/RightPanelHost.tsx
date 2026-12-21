@@ -5,11 +5,15 @@ import {
   useRef,
 } from 'react';
 
+import { AuditTimelinePanel } from '@/modules/audit';
+import { DrhDecisionsPanel } from '@/modules/decisions';
 import {
+  DrhReviewPanel,
   ManagerDecisionsPanel,
   ManagerDemandeDrawer,
   ManagerDemandesPanel,
 } from '@/modules/demandes';
+import { DrhStrategyReviewPanel } from '@/modules/offres';
 import {
   PANEL_MAX_WIDTH,
   PANEL_MIN_WIDTH,
@@ -23,6 +27,26 @@ import { EmptyState } from '@/shared/ui/StateViews';
 import { StatusBadge } from '@/shared/ui/StatusBadge';
 
 import { getPanelMetaByKind } from './navigationConfig';
+
+function readNumericPayload(
+  payload: Readonly<Record<string, unknown>> | undefined,
+  keys: readonly string[],
+): number | null {
+  if (!payload) return null;
+  for (const key of keys) {
+    const raw = payload[key];
+    if (typeof raw === 'number' && Number.isInteger(raw) && raw > 0) {
+      return raw;
+    }
+    if (typeof raw === 'string') {
+      const parsed = Number(raw);
+      if (Number.isInteger(parsed) && parsed > 0) {
+        return parsed;
+      }
+    }
+  }
+  return null;
+}
 
 function formatPayloadValue(value: unknown): string {
   if (typeof value === 'string') return value;
@@ -44,6 +68,35 @@ function renderSpecializedPanel(panel: PanelDescriptor) {
       return <ManagerDemandeDrawer key={panel.id} initialPayload={panel.payload} />;
     case 'manager-decisions':
       return <ManagerDecisionsPanel key={panel.id} initialPayload={panel.payload} />;
+    case 'drh-demandes':
+      return (
+        <DrhReviewPanel
+          key={panel.id}
+          initialDemandeId={readNumericPayload(panel.payload, ['demande_id', 'demandeId'])}
+        />
+      );
+    case 'drh-strategies':
+      return (
+        <DrhStrategyReviewPanel
+          key={panel.id}
+          initialOffreId={readNumericPayload(panel.payload, ['offre_id', 'offreId'])}
+        />
+      );
+    case 'drh-decisions':
+      return (
+        <DrhDecisionsPanel
+          key={panel.id}
+          initialOffreId={readNumericPayload(panel.payload, ['offre_id', 'offreId'])}
+        />
+      );
+    case 'drh-audit':
+      return (
+        <AuditTimelinePanel
+          key={panel.id}
+          initialDemandeId={readNumericPayload(panel.payload, ['demande_id', 'demandeId'])}
+          initialOffreId={readNumericPayload(panel.payload, ['offre_id', 'offreId'])}
+        />
+      );
     default:
       return null;
   }

@@ -1,9 +1,18 @@
 export { CriteriaOrderer } from './CriteriaOrderer';
+export { DrhReviewPanel, type DrhReviewPanelProps } from './DrhReviewPanel';
 export { ManagerDecisionsPanel } from './ManagerDecisionsPanel';
 export { ManagerDemandeDrawer } from './ManagerDemandeDrawer';
 export { ManagerDemandesPanel } from './ManagerDemandesPanel';
 export { NineStepTimeline } from './NineStepTimeline';
 export { PrecisionResponseDrawer } from './PrecisionResponseDrawer';
+export {
+  drhDemandesKeys,
+  useDepartmentsQuery,
+  useDrhDemandeDetailQuery,
+  useDrhDemandesQuery,
+  useExaminerDemandeMutation,
+} from './drhApi';
+export type { DemandeListRead, ExaminerDemandePayload } from './drhSchemas';
 export {
   computeAutoWeights,
   computeWeightsTotal,
