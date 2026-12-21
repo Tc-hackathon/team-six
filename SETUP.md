@@ -44,12 +44,13 @@ python -c "import secrets; print(secrets.token_urlsafe(24))"
 | `POSTGRES_PORT` | Port exposé sur votre machine | `5432` (changez-le s'il est déjà pris, et dans `DATABASE_URL`) |
 | `DATABASE_URL` | URL utilisée par l'API et Alembic | reprend les quatre valeurs ci-dessus |
 | `JWT_SECRET` | Clé secrète HS256 pour signer les JWT d'accès (≥ 32 caractères, obligatoire en production ; générée par processus si vide en dev/test) | à générer avec `secrets.token_urlsafe(48)` |
+| `JWT_ALGORITHM` | Algorithme de signature JWT | `HS256` |
 | `JWT_ACCESS_TOKEN_EXPIRE_MINUTES` | Durée de vie du JWT d'accès en minutes (max 60) | `15` |
 | `JWT_REFRESH_TOKEN_EXPIRE_DAYS` | Durée de vie du refresh token (cookie `HttpOnly`) en jours (max 30) | `7` |
 | `COOKIE_SECURE` | Drapeau `Secure` sur le cookie `refresh_token` | `true` |
 | `DEMO_MODE` | Active `/api/auth/demo-login` et `/api/auth/demo-personas` pour la démo jury (refusé en production) | `false` (`true` uniquement en démo locale) |
 | `CORS_ORIGINS` | Liste d'origines CORS autorisées (séparées par des virgules, `*` interdit) | `http://localhost:5173` |
-| `DOCUMENT_STORAGE_DIR` | Répertoire privé de stockage des CV/pièces (hors dossier public, noms UUID) | vide (`<racine>/var/documents` par défaut) |
+| `DOCUMENT_STORAGE_DIR` | Répertoire privé de stockage des CV/pièces (hors dossier public, noms UUID ; utilisé par BE-07 et le pipeline d'ingestion RAG AI-02) | vide (`<racine>/var/documents` par défaut) |
 | `SMTP_HOST` | Hôte du serveur SMTP pour les notifications email (Mailpit en local) | `127.0.0.1` |
 | `SMTP_PORT` | Port SMTP (Mailpit écoute sur `1025`, UI web sur `8025`) | `1025` |
 | `SMTP_USER` | Identifiant SMTP (vide pour Mailpit local ; renseigné en production) | vide |
@@ -60,10 +61,20 @@ python -c "import secrets; print(secrets.token_urlsafe(24))"
 | `SMTP_FROM_NAME` | Nom affiché de l'expéditeur | `Doxa Recrutement` |
 | `SMTP_TIMEOUT_SECONDS` | Délai maximal d'envoi SMTP en secondes | `5` |
 | `APP_PUBLIC_BASE_URL` | URL publique du portail utilisée pour les liens directs dans les emails candidat | `http://localhost:5173` |
+| `LLM_PROVIDER` | Mode client LLM (`openai` ou `openai_compatible`) | `openai_compatible` |
+| `LLM_API_KEY` | Clé API du fournisseur LLM retenu (non requise en CI/tests mockés) | clé personnelle dans `.env` |
+| `LLM_BASE_URL` | URL de base pour fournisseur compatible OpenAI (OpenRouter, Groq, Gemini, Ollama) ; vide pour OpenAI direct | vide ou URL du fournisseur |
+| `LLM_FAST_MODEL` | Modèle rapide (routeur A0, extraction) | `gpt-4o-mini` |
+| `LLM_SMART_MODEL` | Modèle avancé (agents A3/A7, synthèse A8) | `gpt-4o` |
+| `LLM_EMBEDDING_MODEL` | Modèle d'embeddings pour `pgvector` | `text-embedding-3-small` |
+| `LLM_TEMPERATURE` | Température par défaut (déterminisme) | `0.0` |
+| `LLM_TIMEOUT_SECONDS` | Délai maximal d'un appel LLM (secondes) | `30.0` |
+| `LLM_MAX_RETRIES` | Nombre de relances réseau du client LLM | `1` |
+| `ASSISTANT_CHECKPOINTER` | Backend du checkpointer LangGraph (`memory`) | `memory` |
 | `VITE_DEMO_MODE` | Active le sélecteur « Changer de persona (Démo) » et le raccourci Mailpit côté front (`apps/web/.env`) | `false` (`true` uniquement en démo locale) |
 | `VITE_MAILPIT_URL` | URL de l'interface Mailpit affichée dans le raccourci démo côté front | `http://localhost:8025` |
 
-Aucune clé externe n'est nécessaire pour l'instant. La clé du fournisseur LLM arrivera avec la première phase IA.
+> **Confidentialité IA (zéro LangSmith)** : aucune trace n'est envoyée vers un service externe. Toutes les étapes d'exécution sont enregistrées localement dans la table PostgreSQL `ai_run_logs`.
 
 ## 4. Démarrer l'infrastructure
 
