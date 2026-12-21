@@ -142,3 +142,95 @@ export const PIECE_REQUISE_LABELS: Readonly<Record<TypePieceRequise, string>> = 
   certificat: 'Certificat',
   autre: 'Autre pièce',
 };
+
+const nullableNumericSchema = z.union([z.number(), z.string(), z.null()]).transform((value) => {
+  if (value === null) return null;
+  const parsed = typeof value === 'number' ? value : Number(value);
+  return Number.isFinite(parsed) ? parsed : null;
+});
+
+export const cabinetReadSchema = z.object({
+  id: z.number().int(),
+  nom: z.string(),
+  wilaya: z.string().nullable(),
+  specialites: z.array(z.string()).default([]),
+  contact_email: z.string().nullable(),
+  missions_realisees: z.number().int().default(0),
+  taux_reussite: nullableNumericSchema.optional().default(null),
+});
+export type CabinetRead = z.infer<typeof cabinetReadSchema>;
+
+export const cabinetListReadSchema = z.object({
+  items: z.array(cabinetReadSchema),
+  total: z.number().int(),
+  limit: z.number().int(),
+  offset: z.number().int(),
+});
+export type CabinetListRead = z.infer<typeof cabinetListReadSchema>;
+
+export const diffusionStrategyCreateSchema = z
+  .object({
+    canaux: z.array(canalDiffusionSchema).min(1, 'Sélectionnez au moins un canal de diffusion.'),
+    justification: z
+      .string()
+      .trim()
+      .min(5, 'La justification de la stratégie est obligatoire (au moins 5 caractères).')
+      .max(4000),
+    cabinet_id: z.number().int().positive().nullable().optional(),
+    cabinet_nom_ou_type: z.string().trim().max(255).nullable().optional(),
+    motif_penurie: z.string().trim().max(2000).nullable().optional(),
+    delai_budget_indicatif: z.string().trim().max(500).nullable().optional(),
+  })
+  .superRefine((value, ctx) => {
+    const usesCabinet = value.canaux.includes('CABINET_SPECIALISE');
+    if (usesCabinet) {
+      const hasCabinetName =
+        Boolean(value.cabinet_nom_ou_type && value.cabinet_nom_ou_type.trim().length >= 2) ||
+        (value.cabinet_id !== null && value.cabinet_id !== undefined);
+      if (!hasCabinetName) {
+        ctx.addIssue({
+          code: 'custom',
+          path: ['cabinet_nom_ou_type'],
+          message: 'Sélectionnez un cabinet ou précisez le nom/type de cabinet spécialisé.',
+        });
+      }
+      if (!value.motif_penurie || value.motif_penurie.trim().length < 5) {
+        ctx.addIssue({
+          code: 'custom',
+          path: ['motif_penurie'],
+          message:
+            'Le motif de pénurie est obligatoire lorsque le canal Cabinet spécialisé est retenu (min. 5 caractères).',
+        });
+      }
+      if (!value.delai_budget_indicatif || value.delai_budget_indicatif.trim().length < 3) {
+        ctx.addIssue({
+          code: 'custom',
+          path: ['delai_budget_indicatif'],
+          message:
+            'Le délai et budget indicatifs sont obligatoires pour un recours à un cabinet spécialisé.',
+        });
+      }
+    }
+  });
+export type DiffusionStrategyCreatePayload = z.infer<typeof diffusionStrategyCreateSchema>;
+
+export const offreVersionCreateSchema = z.object({
+  fiche_version_id: z.number().int().positive().nullable().optional(),
+  intitule: z.string().trim().min(1, 'L’intitulé est obligatoire.').max(255),
+  missions: z.string().trim().min(1, 'Les missions sont obligatoires.').max(8000),
+  lieu: z.string().trim().min(1, 'Le lieu est obligatoire.').max(255),
+  qualifications: z.string().trim().min(1, 'Les qualifications sont obligatoires.').max(8000),
+  conditions: z.string().trim().min(1, 'Les conditions sont obligatoires.').max(4000),
+  pieces_requises: z
+    .array(typePieceRequiseSchema)
+    .min(1, 'Sélectionnez au moins une pièce requise.'),
+  motif_modification: z
+    .string()
+    .trim()
+    .min(
+      3,
+      'Le motif de création d’une nouvelle version (v2…) est obligatoire (min. 3 caractères).',
+    )
+    .max(2000),
+});
+export type OffreVersionCreatePayload = z.infer<typeof offreVersionCreateSchema>;

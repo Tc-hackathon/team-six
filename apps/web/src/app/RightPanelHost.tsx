@@ -6,6 +6,7 @@ import {
 } from 'react';
 
 import { AuditTimelinePanel } from '@/modules/audit';
+import { CandidaturesPanel, SynthesisPanel } from '@/modules/candidatures';
 import { DrhDecisionsPanel } from '@/modules/decisions';
 import {
   DrhReviewPanel,
@@ -14,7 +15,12 @@ import {
   ManagerDemandesPanel,
 } from '@/modules/demandes';
 import { DocumentViewerDrawer, parseDocumentViewerPayload } from '@/modules/documents';
-import { DrhStrategyReviewPanel } from '@/modules/offres';
+import {
+  type CanalDiffusion,
+  DrhStrategyReviewPanel,
+  RecruiterOffersPanel,
+  type StrategyPrefill,
+} from '@/modules/offres';
 import {
   PANEL_MAX_WIDTH,
   PANEL_MIN_WIDTH,
@@ -47,6 +53,53 @@ function readNumericPayload(
     }
   }
   return null;
+}
+
+function readStrategyPrefill(
+  payload: Readonly<Record<string, unknown>> | undefined,
+): StrategyPrefill | null {
+  if (!payload) return null;
+  const rawCanaux = payload.canaux;
+  const allowedCanaux: ReadonlySet<string> = new Set([
+    'DIFFUSION_INTERNE',
+    'PLATEFORME_EMPLOI',
+    'RESEAUX_PROFESSIONNELS',
+    'CABINET_SPECIALISE',
+  ]);
+  const canaux = Array.isArray(rawCanaux)
+    ? rawCanaux.filter(
+        (item): item is CanalDiffusion => typeof item === 'string' && allowedCanaux.has(item),
+      )
+    : undefined;
+  const justification =
+    typeof payload.justification === 'string' ? payload.justification : undefined;
+  const cabinetNom =
+    typeof payload.cabinet_nom_ou_type === 'string' ? payload.cabinet_nom_ou_type : undefined;
+  const motifPenurie =
+    typeof payload.motif_penurie === 'string' ? payload.motif_penurie : undefined;
+  const delaiBudget =
+    typeof payload.delai_budget_indicatif === 'string' ? payload.delai_budget_indicatif : undefined;
+  const cabinetId = readNumericPayload(payload, ['cabinet_id', 'cabinetId']);
+
+  if (
+    !canaux?.length &&
+    !justification &&
+    !cabinetNom &&
+    !motifPenurie &&
+    !delaiBudget &&
+    cabinetId === null
+  ) {
+    return null;
+  }
+
+  return {
+    canaux,
+    justification,
+    cabinet_id: cabinetId,
+    cabinet_nom_ou_type: cabinetNom,
+    motif_penurie: motifPenurie,
+    delai_budget_indicatif: delaiBudget,
+  };
 }
 
 function formatPayloadValue(value: unknown): string {
@@ -95,6 +148,29 @@ function renderSpecializedPanel(panel: PanelDescriptor) {
         <AuditTimelinePanel
           key={panel.id}
           initialDemandeId={readNumericPayload(panel.payload, ['demande_id', 'demandeId'])}
+          initialOffreId={readNumericPayload(panel.payload, ['offre_id', 'offreId'])}
+        />
+      );
+    case 'recruteur-offres':
+    case 'offre-detail':
+      return (
+        <RecruiterOffersPanel
+          key={panel.id}
+          initialOffreId={readNumericPayload(panel.payload, ['offre_id', 'offreId'])}
+          prefillStrategy={readStrategyPrefill(panel.payload)}
+        />
+      );
+    case 'recruteur-candidatures':
+      return (
+        <CandidaturesPanel
+          key={panel.id}
+          initialOffreId={readNumericPayload(panel.payload, ['offre_id', 'offreId'])}
+        />
+      );
+    case 'recruteur-synthese':
+      return (
+        <SynthesisPanel
+          key={panel.id}
           initialOffreId={readNumericPayload(panel.payload, ['offre_id', 'offreId'])}
         />
       );
