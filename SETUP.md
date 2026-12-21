@@ -43,6 +43,7 @@ python -c "import secrets; print(secrets.token_urlsafe(24))"
 | `POSTGRES_DB` | Nom de la base | `doxa_recrutement` |
 | `POSTGRES_PORT` | Port exposé sur votre machine | `5432` (changez-le s'il est déjà pris, et dans `DATABASE_URL`) |
 | `DATABASE_URL` | URL utilisée par l'API et Alembic | reprend les quatre valeurs ci-dessus |
+| `DOCUMENTS_STORAGE_DIR` | Répertoire local des pièces jointes hors dossier public (utilisé par le pipeline d'ingestion RAG) | `./storage/documents` |
 
 Aucune clé externe n'est nécessaire pour l'instant. La clé du fournisseur LLM arrivera avec la première phase IA.
 

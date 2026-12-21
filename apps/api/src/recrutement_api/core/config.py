@@ -16,6 +16,7 @@ class Settings(BaseSettings):
     app_env: Literal["development", "test", "production"] = "development"
     database_url: str
     log_level: Literal["DEBUG", "INFO", "WARNING", "ERROR"] = "INFO"
+    documents_storage_dir: str = "./storage/documents"
 
     @property
     def is_production(self) -> bool:
