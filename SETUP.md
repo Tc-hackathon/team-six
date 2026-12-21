@@ -60,6 +60,8 @@ python -c "import secrets; print(secrets.token_urlsafe(24))"
 | `SMTP_FROM_NAME` | Nom affiché de l'expéditeur | `Doxa Recrutement` |
 | `SMTP_TIMEOUT_SECONDS` | Délai maximal d'envoi SMTP en secondes | `5` |
 | `APP_PUBLIC_BASE_URL` | URL publique du portail utilisée pour les liens directs dans les emails candidat | `http://localhost:5173` |
+| `VITE_DEMO_MODE` | Active le sélecteur « Changer de persona (Démo) » et le raccourci Mailpit côté front (`apps/web/.env`) | `false` (`true` uniquement en démo locale) |
+| `VITE_MAILPIT_URL` | URL de l'interface Mailpit affichée dans le raccourci démo côté front | `http://localhost:8025` |
 
 Aucune clé externe n'est nécessaire pour l'instant. La clé du fournisseur LLM arrivera avec la première phase IA.
 
