@@ -203,6 +203,15 @@ class EntretienWithTokenRead(EntretienRead):
     candidate_slot_token_expires_at: datetime | None = None
 
 
+class CandidateSlotTokenContextRead(BaseModel):
+    """Contexte sécurisé renvoyé au candidat lors de l'ouverture d'un lien email (Option B)."""
+
+    entretien: EntretienRead
+    offre_titre: str | None = None
+    candidat_prenom: str | None = None
+    token_expires_at: datetime
+
+
 class EntretienListRead(BaseModel):
     items: list[EntretienRead]
     total: int

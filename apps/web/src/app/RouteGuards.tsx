@@ -1,9 +1,9 @@
 import { Navigate } from 'react-router';
 
 import { LoginPage, useAuth } from '@/modules/auth';
+import { CandidateGuidedView } from '@/modules/candidat';
 import { LoadingState } from '@/shared/ui/StateViews';
 
-import { CandidatePortalPlaceholder } from './CandidatePortalPlaceholder';
 import { ChatCentricShell } from './ChatCentricShell';
 
 export function SessionGate() {
@@ -39,7 +39,7 @@ export function CandidateGate() {
   if (user.role !== 'candidat') {
     return <Navigate to="/" replace />;
   }
-  return <CandidatePortalPlaceholder />;
+  return <CandidateGuidedView />;
 }
 
 export function GuestGate() {

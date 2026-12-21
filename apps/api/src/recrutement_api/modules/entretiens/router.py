@@ -32,6 +32,7 @@ from recrutement_api.modules.entretiens.schemas import (
     AvailabilitySlotListRead,
     AvailabilitySlotRead,
     CandidateResponseRequest,
+    CandidateSlotTokenContextRead,
     CandidatureContraintesRead,
     DesistementRequest,
     DesistementResponse,
@@ -245,6 +246,21 @@ def declarer_desistement(
             payload,
             notification_port=notification_port,
         )
+    except EntretienError as exc:
+        raise _raise_http(exc) from exc
+
+
+@router.get(
+    "/entretiens/slot-token/{token}",
+    response_model=CandidateSlotTokenContextRead,
+    summary="Consulte un entretien et ses plages Option B depuis un lien email signé (sans JWT)",
+)
+def read_entretien_by_slot_token(
+    token: str,
+    session: SessionDep,
+) -> CandidateSlotTokenContextRead:
+    try:
+        return service.get_entretien_by_slot_token(session, token)
     except EntretienError as exc:
         raise _raise_http(exc) from exc
 
