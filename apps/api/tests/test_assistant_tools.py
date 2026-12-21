@@ -311,9 +311,7 @@ def test_pending_action_approve_idempotence_and_audit_via_ia() -> None:
         assert result.tool_result["ok"] is True
         assert len(adapter.executed_actions) == 1
 
-        audit_row = session.exec(
-            select(AuditLog).where(AuditLog.id == result.audit_log_id)
-        ).first()
+        audit_row = session.exec(select(AuditLog).where(AuditLog.id == result.audit_log_id)).first()
         assert audit_row is not None
         assert audit_row.via_ia is True
         assert audit_row.action == "ai_action:transition_candidate"

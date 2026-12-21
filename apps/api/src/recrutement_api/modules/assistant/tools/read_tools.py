@@ -301,9 +301,7 @@ def get_evaluations(offre_id: int, config: RunnableConfig) -> dict[str, Any]:
         ctx = extract_user_context(config)
         assert_tool_in_role_allowlist(ctx, "get_evaluations", expected_mode="L")
         adapter = resolve_tools_adapter(config)
-        return adapter.get_evaluations(
-            ctx, offre_id=offre_id, session=resolve_db_session(config)
-        )
+        return adapter.get_evaluations(ctx, offre_id=offre_id, session=resolve_db_session(config))
 
     return safe_execute_tool("get_evaluations", _run)
 

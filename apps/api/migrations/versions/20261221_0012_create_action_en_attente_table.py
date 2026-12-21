@@ -52,9 +52,7 @@ def upgrade() -> None:
         ["conversation_id"],
         unique=False,
     )
-    op.create_index(
-        "ix_action_en_attente_user_id", "action_en_attente", ["user_id"], unique=False
-    )
+    op.create_index("ix_action_en_attente_user_id", "action_en_attente", ["user_id"], unique=False)
     op.create_index(
         "ix_action_en_attente_tool_name", "action_en_attente", ["tool_name"], unique=False
     )
