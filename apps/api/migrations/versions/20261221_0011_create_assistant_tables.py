@@ -1,7 +1,7 @@
 """Crée les tables du socle agentique (conversations, messages, ai_run_logs, ia_feedback).
 
-Revision ID: 0002
-Revises: 0001
+Revision ID: 0011
+Revises: 0010
 Create Date: 2026-12-21
 """
 
@@ -11,8 +11,8 @@ import sqlalchemy as sa
 from alembic import op
 from sqlalchemy.dialects import postgresql
 
-revision: str = "0002"
-down_revision: str | None = "0001"
+revision: str = "0011"
+down_revision: str | None = "0010"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 

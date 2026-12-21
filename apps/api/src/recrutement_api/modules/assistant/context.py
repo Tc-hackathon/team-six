@@ -19,6 +19,9 @@ from langchain_core.runnables import RunnableConfig
 from pydantic import BaseModel, ConfigDict, Field
 
 from recrutement_api.core.config import Settings, get_settings
+from recrutement_api.core.db import SessionDep
+from recrutement_api.core.security import TOKEN_TYPE_ACCESS
+from recrutement_api.modules.auth.service import list_active_users_by_ids
 
 InternalRole = Literal[
     "manager",
@@ -513,6 +516,13 @@ def decode_user_context_from_jwt(token: str, settings: Settings | None = None) -
             detail="Jeton d'authentification invalide.",
         ) from exc
 
+    raw_token_type = payload.get("type")
+    if raw_token_type is not None and raw_token_type != TOKEN_TYPE_ACCESS:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Type de jeton d'authentification invalide.",
+        )
+
     raw_role = str(payload.get("role", "")).strip().lower()
     if raw_role in BLOCKED_ROLES:
         raise HTTPException(
@@ -566,10 +576,16 @@ def decode_user_context_from_jwt(token: str, settings: Settings | None = None) -
 
 
 def get_agent_user_context(
+    session: SessionDep,
     authorization: Annotated[str | None, Header()] = None,
     settings: Settings = Depends(get_settings),  # noqa: B008
 ) -> AgentUserContext:
-    """Dépendance FastAPI extrayant `AgentUserContext` depuis l'en-tête Bearer JWT."""
+    """Dépendance FastAPI extrayant `AgentUserContext` depuis l'en-tête Bearer JWT.
+
+    Lorsque le JWT provient de `POST /api/auth/login` (BE-01) et n'embarque que `sub`/`role`,
+    complète `department_id` et `email` via le service public `auth.service` sans jamais
+    importer `auth.models`.
+    """
     if not authorization or not authorization.lower().startswith("bearer "):
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
@@ -581,7 +597,23 @@ def get_agent_user_context(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Jeton Bearer vide.",
         )
-    return decode_user_context_from_jwt(token, settings=settings)
+    context = decode_user_context_from_jwt(token, settings=settings)
+    if context.department_id is None or context.email is None:
+        users = list_active_users_by_ids(session, [context.user_id])
+        if users and users[0].role.value == context.role:
+            matched = users[0]
+            return AgentUserContext(
+                user_id=context.user_id,
+                role=context.role,
+                department_id=(
+                    context.department_id
+                    if context.department_id is not None
+                    else matched.department_id
+                ),
+                email=context.email if context.email is not None else matched.email,
+                jwt_or_session=context.jwt_or_session,
+            )
+    return context
 
 
 AgentUserContextDep = Annotated[AgentUserContext, Depends(get_agent_user_context)]

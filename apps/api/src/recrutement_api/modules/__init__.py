@@ -29,6 +29,7 @@ ROUTERS: tuple[APIRouter, ...] = (
     health.router,
     auth.router,
     organisation.router,
+    organisation.me_router,
     demandes.router,
     offres.router,
     candidatures.router,

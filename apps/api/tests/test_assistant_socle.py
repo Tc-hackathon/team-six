@@ -32,6 +32,7 @@ from sqlmodel import Session
 
 from recrutement_api.core.config import Settings, get_settings
 from recrutement_api.core.db import get_engine
+from recrutement_api.core.security import create_access_token
 from recrutement_api.modules.assistant.checkpointer import get_checkpointer, reset_checkpointer
 from recrutement_api.modules.assistant.context import (
     ROLE_ASSISTANTS,
@@ -153,6 +154,45 @@ def test_missing_or_invalid_jwt_returns_401(client: TestClient) -> None:
         headers=_auth_headers(signing_key="wrong-key-not-matching-server-0000000000"),
     )
     assert wrong_sig.status_code == 401
+
+    settings = get_settings()
+    refresh_like = jwt.encode(
+        {
+            "sub": "101",
+            "role": "recruteur",
+            "type": "refresh",
+            "exp": int((datetime.now(UTC) + timedelta(minutes=15)).timestamp()),
+        },
+        resolve_jwt_secret(settings),
+        algorithm=settings.jwt_algorithm,
+    )
+    wrong_type = client.post(
+        "/api/assistant/chat",
+        json={"message": "Bonjour"},
+        headers={"Authorization": f"Bearer {refresh_like}"},
+    )
+    assert wrong_type.status_code == 401
+
+
+def test_be01_access_token_interop_with_assistant_chat(client: TestClient) -> None:
+    """Vérifie qu'un vrai JWT d'accès BE-01 (`create_access_token`) fonctionne sur l'assistant."""
+    settings = get_settings()
+    token, _ = create_access_token(user_id=3001, role="recruteur", settings=settings)
+    response = client.post(
+        "/api/assistant/chat",
+        json={"message": "Vérification interop BE-01"},
+        headers={"Authorization": f"Bearer {token}"},
+    )
+    assert response.status_code == 200
+    assert response.json()["status"] == "OK"
+
+    candidat_token, _ = create_access_token(user_id=3002, role="candidat", settings=settings)
+    blocked = client.post(
+        "/api/assistant/chat",
+        json={"message": "Je suis candidat"},
+        headers={"Authorization": f"Bearer {candidat_token}"},
+    )
+    assert blocked.status_code == 403
 
 
 def test_role_assistant_and_tool_permission_matrix() -> None:

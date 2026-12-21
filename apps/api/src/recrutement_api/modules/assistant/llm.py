@@ -69,7 +69,7 @@ def get_llm(
     return ChatOpenAI(
         model=model_name,
         api_key=SecretStr(active_settings.llm_api_key),
-        base_url=active_settings.llm_base_url,
+        base_url=active_settings.llm_base_url or None,
         temperature=chosen_temp,
         timeout=active_settings.llm_timeout_seconds,
         max_retries=active_settings.llm_max_retries,
@@ -89,7 +89,7 @@ def get_embeddings(*, settings: Settings | None = None) -> Embeddings:
     return OpenAIEmbeddings(
         model=active_settings.llm_embedding_model,
         openai_api_key=SecretStr(active_settings.llm_api_key),
-        openai_api_base=active_settings.llm_base_url,
+        openai_api_base=active_settings.llm_base_url or None,
         request_timeout=active_settings.llm_timeout_seconds,
         max_retries=active_settings.llm_max_retries,
     )
