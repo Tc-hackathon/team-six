@@ -24,6 +24,10 @@ from recrutement_api.modules.assistant.context import (
     AgentUserContext,
     AssistantCode,
 )
+from recrutement_api.modules.assistant.dispatcher import (
+    SqlModelToolsAdapter,
+    build_live_subgraph_dispatcher,
+)
 from recrutement_api.modules.assistant.graphs.router_graph import (
     EtatRouteur,
     build_a0_router_graph,
@@ -151,7 +155,16 @@ def handle_chat(
         "recursion_limit": 10,
     }
 
-    compiled = build_a0_router_graph(use_checkpointer=True)
+    dispatcher = build_live_subgraph_dispatcher(
+        session,
+        run_id=run_id,
+        conversation_id=conversation.id,
+        thread_id=conversation.thread_id,
+    )
+    compiled = build_a0_router_graph(
+        use_checkpointer=True,
+        subgraph_dispatcher=dispatcher,
+    )
     result: EtatRouteur = compiled.invoke(
         {
             "message": request.message,
@@ -189,9 +202,11 @@ def handle_chat(
 
     logs = get_run_logs(session, run_id)
     run_log_entries = build_run_log_entries(logs)
-    drawer_block = build_run_log_drawer_block(run_id, "A0", logs)
+    drawer_block = build_run_log_drawer_block(run_id, target_assistant, logs)
     routed_blocks: list[UiBlock] = [
-        _UI_BLOCK_ADAPTER.validate_python(block) for block in result.get("ui_blocks", [])
+        _UI_BLOCK_ADAPTER.validate_python(block)
+        for block in result.get("ui_blocks", [])
+        if not (isinstance(block, dict) and block.get("type") == "run_log_drawer")
     ]
     ui_blocks: list[UiBlock] = [*routed_blocks, drawer_block]
 
@@ -252,6 +267,7 @@ def handle_action_approval(
                 context=context,
                 action_id=action_id,
                 comment=payload.comment,
+                adapter=SqlModelToolsAdapter(session),
             )
             record_run_step(
                 session,
