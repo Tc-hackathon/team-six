@@ -84,6 +84,33 @@ uv run uvicorn recrutement_api.main:app --reload
 - API : http://localhost:8000/api/health doit répondre `{"status":"ok","database":"ok"}`.
 - Documentation interactive : http://localhost:8000/api/docs
 
+### Jeu de données de démonstration (Annexe Doxa)
+
+Pour charger les 6 personas de l'Annexe, les 5 dossiers de démonstration (dont les 18 CV PDF texte natifs Data Analyst, les 5 entretiens mardi avec Mehdi, la double candidature Option B de Sarah et la campagne historique clôturée il y a 6 mois) :
+
+```sh
+cd apps/api
+uv run python -m recrutement_api.seed_demo --with-rag-index
+```
+
+Le script est **100 % idempotent** (relançable sans doublons). Pour régénérer les fichiers PDF natifs dans `apps/api/fixtures/demo_cvs/`, utilisez `--regenerate-pdfs` ou `uv run python fixtures/demo_cvs/generate_cvs.py`.
+
+> **Sécurité** : les comptes ci-dessous et le mot de passe local (`DoxaDemo2026!`, surchargeable via `DEMO_SEED_PASSWORD`) sont **strictement réservés à l'environnement de développement / démonstration locale** (`seed_demo.py` refuse de s'exécuter si `APP_ENV=production`). Aucun secret de production ne figure dans le dépôt. En mode démo (`DEMO_MODE=true`), la connexion rapide `/api/auth/demo-login` fonctionne également pour les 6 personas principaux.
+
+| Persona | Rôle | Email | Département | Scénario démo |
+|---|---|---|---|---|
+| **Nassim Manager** | `manager` | `nassim@doxa.dz` | Commercial | Demande Oran x2 / Tlemcen x1 (`PRECISION_DEMANDEE` ≠ refus) |
+| **Samira DRH** | `drh` | `samira@doxa.dz` | Ressources Humaines | Validation critères/cabinet, arbitrage DRH, Timeline audit 6 mois |
+| **Inès Recruteuse** | `recruteur` | `ines@doxa.dz` | Ressources Humaines | Offre Data Analyst (18 CV multi-canaux, RAG, pièges 2 jours) |
+| **Karim Bensaid** | `evaluateur_interne` | `eval.interne@doxa.dz` | Ressources Humaines | Orchestration planning, conflits, reprogrammation après désistement |
+| **Mehdi Khelil** | `evaluateur` | `mehdi@doxa.dz` | Tech & Data | 5 entretiens mardi (désistement) + preuve `403 Forbidden` (campagne 6 mois) |
+| **Sarah Benmansour** | `candidat` | `sarah@example.com` | — | Double candidature Marketing/Comm + sélection plage Option B (jeudi 10h) |
+| *Yasmine Boudjemaa* | `evaluateur` | `yasmine@doxa.dz` | Tech & Data | Évaluatrice Data disponible mardi après-midi (remplacement Mehdi) |
+| *Amine Cherfaoui* | `evaluateur` | `amine@doxa.dz` | Tech & Data | Évaluateur Data partiellement libre mardi après-midi |
+| *Nadia Messaoudi* | `evaluateur` | `nadia@doxa.dz` | Marketing & Communication | Évaluatrice assignée à l'entretien Communication de Sarah |
+| *Tarek Belkacem* | `manager` | `tarek@doxa.dz` | Tech & Data | Manager demandeur Data Analyst & campagne historique S1 |
+| *Sonia Meziane* | `manager` | `sonia.mgr@doxa.dz` | Marketing & Communication | Manager demandeuse Marketing Digital & Communication |
+
 ## 6. Front
 
 Dans un second terminal :

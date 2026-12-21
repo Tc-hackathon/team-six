@@ -61,6 +61,7 @@ from recrutement_api.modules.entretiens.service import (
     mark_assignment_submitted,
     reprogrammer_entretien,
     respond_as_candidat,
+    revoke_evaluator_assignments_for_offre,
     update_entretien_preparation,
 )
 
@@ -115,5 +116,6 @@ __all__ = [
     "mark_assignment_submitted",
     "reprogrammer_entretien",
     "respond_as_candidat",
+    "revoke_evaluator_assignments_for_offre",
     "update_entretien_preparation",
 ]

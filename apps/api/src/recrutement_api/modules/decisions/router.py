@@ -13,6 +13,7 @@ from typing import Annotated
 from fastapi import APIRouter, Depends, HTTPException, status
 
 from recrutement_api.core.db import SessionDep
+from recrutement_api.modules.auth import CurrentUserDep
 from recrutement_api.modules.decisions import service
 from recrutement_api.modules.decisions.errors import DecisionError
 from recrutement_api.modules.decisions.ports import (
@@ -32,11 +33,13 @@ from recrutement_api.modules.decisions.schemas import (
 router = APIRouter(prefix="/offres", tags=["decisions"])
 
 
-def get_current_actor() -> AuthenticatedActor:
-    """Dépendance d'authentification fail-closed tant que BE-01 (`auth`) n'est pas câblé."""
-    raise HTTPException(
-        status_code=status.HTTP_401_UNAUTHORIZED,
-        detail="Authentification requise.",
+def get_current_actor(current_user: CurrentUserDep) -> AuthenticatedActor:
+    """Résout l'acteur authentifié depuis le JWT vérifié (`auth.CurrentUserDep`)."""
+    return AuthenticatedActor(
+        user_id=current_user.id,
+        role=current_user.role.value,
+        department_id=current_user.department_id,
+        email=current_user.email,
     )
 
 

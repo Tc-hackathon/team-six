@@ -52,5 +52,19 @@ class UnconfiguredAuditScopePort:
         raise AuditDependencyNotConfiguredError("offres.scope")
 
 
+class ServiceAuditScopePort:
+    """Adaptateur concret branché sur les services `demandes` et `offres` (zéro import ORM)."""
+
+    def list_manager_demande_ids(self, session: Session, manager_id: int) -> Sequence[int]:
+        from recrutement_api.modules.demandes import list_manager_demande_ids
+
+        return list_manager_demande_ids(session, manager_id)
+
+    def list_recruteur_offre_ids(self, session: Session, recruteur_id: int) -> Sequence[int]:
+        from recrutement_api.modules.offres import list_recruteur_offre_ids
+
+        return list_recruteur_offre_ids(session, recruteur_id)
+
+
 def get_default_scope_port() -> AuditScopePort:
-    return UnconfiguredAuditScopePort()
+    return ServiceAuditScopePort()
