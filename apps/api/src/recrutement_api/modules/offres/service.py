@@ -15,6 +15,7 @@ Règles métier appliquées côté serveur :
 
 from collections import defaultdict
 from collections.abc import Sequence
+from dataclasses import dataclass
 from decimal import ROUND_HALF_UP, Decimal
 from typing import Any
 
@@ -32,6 +33,7 @@ from recrutement_api.modules.demandes import (
     filter_non_refused_demande_ids,
     get_demande_snapshot,
     get_fiche_version_criteres,
+    get_fiche_version_intitule,
     list_demande_ids_by_department,
     list_manager_demande_ids,
     map_demande_departments,
@@ -1115,3 +1117,67 @@ def list_offre_ids_by_demande_ids(session: Session, demande_ids: Sequence[int]) 
         return []
     rows = session.exec(select(Offre.id).where(col(Offre.demande_id).in_(demande_ids))).all()
     return sorted(row for row in rows if row is not None)
+
+
+@dataclass(frozen=True, slots=True)
+class OffreNotificationInfo:
+    """Projection légère d'une offre consommée par `evaluations` et `notifications`."""
+
+    id: int
+    demande_id: int
+    fiche_version_id: int
+    titre: str
+    statut: OffreStatus
+    is_closed: bool
+
+
+def resolve_grille_version_id(
+    session: Session,
+    *,
+    offre_id: int | None,
+    offre_version_id: int | None,
+) -> int | None:
+    """Résout le `fiche_versions.id` figé associé à un entretien (`offre_version_id` -> grille)."""
+    if offre_version_id is not None:
+        stmt = select(OffreVersion.fiche_version_id).where(OffreVersion.id == offre_version_id)
+        if offre_id is not None:
+            stmt = stmt.where(OffreVersion.offre_id == offre_id)
+        fv_id = session.exec(stmt).first()
+        if fv_id is not None:
+            return int(fv_id)
+
+    if offre_id is not None:
+        offre = session.get(Offre, offre_id)
+        if offre is not None:
+            return int(offre.fiche_version_id)
+
+    return None
+
+
+def get_offre_notification_info(
+    session: Session,
+    offre_id: int,
+) -> OffreNotificationInfo | None:
+    """Retourne le titre lisible, le statut et le lien fiche d'une offre (sans import ORM)."""
+    offre = session.get(Offre, offre_id)
+    if offre is None:
+        return None
+
+    titre = session.exec(
+        select(OffreVersion.intitule).where(
+            OffreVersion.offre_id == offre_id,
+            OffreVersion.numero == offre.version_courante,
+        )
+    ).first()
+    if not titre:
+        titre = get_fiche_version_intitule(session, offre.fiche_version_id)
+    resolved_title = str(titre).strip() if titre and str(titre).strip() else f"Offre #{offre_id}"
+    offre_statut = OffreStatus(offre.statut)
+    return OffreNotificationInfo(
+        id=_require_id(offre.id, "offre"),
+        demande_id=offre.demande_id,
+        fiche_version_id=offre.fiche_version_id,
+        titre=resolved_title,
+        statut=offre_statut,
+        is_closed=offre_statut in CLOSED_OFFRE_STATUSES,
+    )

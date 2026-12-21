@@ -1011,3 +1011,9 @@ def sync_candidature_status_from_entretien(
     session.add(transition)
     session.flush()
     return current_status, target_status
+
+
+def get_candidat_id_by_user_id(session: Session, user_id: int) -> int | None:
+    """Retourne le `candidats.id` associé à un `users.id` (utilisé par `notifications`)."""
+    row = session.exec(select(_col(Candidat.id)).where(_col(Candidat.user_id) == user_id)).first()
+    return int(row) if row is not None else None

@@ -18,6 +18,7 @@ import hashlib
 import secrets
 from collections import defaultdict
 from collections.abc import Sequence
+from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta
 from typing import Any
 
@@ -2295,4 +2296,298 @@ def get_candidature_contraintes(
         plages_acceptees=plages_acceptees,
         plages_refusees=plages_refusees,
         commentaires_candidat=commentaires,
+    )
+
+
+# ---------------------------------------------------------------------------
+# 6. Helpers inter-modules pour `evaluations` & `notifications` (BE-09)
+# ---------------------------------------------------------------------------
+
+
+@dataclass(frozen=True, slots=True)
+class EntretienEvaluationContext:
+    """Projection d'un entretien et de l'affectation d'un évaluateur pour `evaluations`."""
+
+    entretien_id: int
+    candidature_id: int
+    offre_id: int | None
+    offre_version_id: int
+    entretien_statut: StatutEntretien
+    assignment_id: int | None
+    assignment_status: EvaluationAssignmentStatus | None
+    assigned_critere_ids: tuple[int, ...]
+    all_evaluator_ids: tuple[int, ...]
+
+
+@dataclass(frozen=True, slots=True)
+class EntretienSummaryForEvaluation:
+    """Métadonnées minimales d'un entretien pour l'hydratation / filtrage des évaluations."""
+
+    entretien_id: int
+    candidature_id: int
+    offre_id: int | None
+    offre_version_id: int
+    statut: StatutEntretien
+    assigned_criteres_by_evaluator: dict[int, tuple[int, ...]]
+
+
+@dataclass(frozen=True, slots=True)
+class EntretienNotificationSlot:
+    debut: datetime
+    fin: datetime
+    is_primary: bool
+
+
+@dataclass(frozen=True, slots=True)
+class EntretienNotificationDetails:
+    """Détails complets d'un entretien pour le rendu des emails SMTP / Mailpit."""
+
+    entretien_id: int
+    candidature_id: int
+    offre_id: int | None
+    type: TypeEntretien
+    duree_minutes: int
+    modalite: ModaliteEntretien
+    lieu_ou_lien: str
+    debut: datetime
+    fin: datetime
+    statut: StatutEntretien
+    consignes_candidat: str | None
+    proposed_slots: tuple[EntretienNotificationSlot, ...]
+
+
+def get_entretien_evaluation_context(
+    session: Session,
+    entretien_id: int,
+    evaluator_id: int,
+) -> EntretienEvaluationContext | None:
+    """Retourne le contexte d'entretien et l'affectation d'un évaluateur (sans import ORM)."""
+    entretien = session.get(Entretien, entretien_id)
+    if entretien is None:
+        return None
+
+    assignments = list(
+        session.exec(
+            select(EvaluationAssignment)
+            .where(EvaluationAssignment.entretien_id == entretien_id)
+            .order_by(col(EvaluationAssignment.id).desc())
+        ).all()
+    )
+    # Priorité à une affectation non révoquée s'il existe un historique révoqué + réassigné.
+    matching = [a for a in assignments if a.evaluator_id == evaluator_id]
+    selected: EvaluationAssignment | None = next(
+        (a for a in matching if a.status != EvaluationAssignmentStatus.REVOQUEE.value),
+        matching[0] if matching else None,
+    )
+    all_evaluator_ids = tuple(sorted({a.evaluator_id for a in assignments}))
+
+    return EntretienEvaluationContext(
+        entretien_id=_require_id(entretien.id, "entretien"),
+        candidature_id=entretien.candidature_id,
+        offre_id=entretien.offre_id,
+        offre_version_id=entretien.offre_version_id,
+        entretien_statut=StatutEntretien(entretien.statut),
+        assignment_id=_require_id(selected.id, "evaluation_assignment") if selected else None,
+        assignment_status=EvaluationAssignmentStatus(selected.status) if selected else None,
+        assigned_critere_ids=tuple(int(c) for c in selected.critere_ids) if selected else (),
+        all_evaluator_ids=all_evaluator_ids,
+    )
+
+
+def mark_assignment_in_progress(
+    session: Session,
+    *,
+    entretien_id: int,
+    evaluator_id: int,
+) -> None:
+    """Passe `evaluation_assignment.status` de `ASSIGNEE` à `EN_COURS` dans la transaction."""
+    assignment = session.exec(
+        select(EvaluationAssignment)
+        .where(
+            EvaluationAssignment.entretien_id == entretien_id,
+            EvaluationAssignment.evaluator_id == evaluator_id,
+            col(EvaluationAssignment.status) == EvaluationAssignmentStatus.ASSIGNEE.value,
+        )
+        .with_for_update()
+    ).first()
+    if assignment is not None:
+        assignment.status = EvaluationAssignmentStatus.EN_COURS.value
+        session.add(assignment)
+        session.flush()
+
+
+def mark_assignment_submitted(
+    session: Session,
+    *,
+    entretien_id: int,
+    evaluator_id: int,
+) -> bool:
+    """Passe `evaluation_assignment.status` à `SOUMISE` (révocation immédiate ABAC CV).
+
+    Si toutes les affectations non révoquées de l'entretien sont désormais `SOUMISE`,
+    marque l'entretien `REALISE` et synchronise la candidature en `EVALUEE` lorsque tous
+    ses entretiens actifs sont réalisés. N'effectue aucun `commit()` (`flush()` uniquement).
+    """
+    assignment = session.exec(
+        select(EvaluationAssignment)
+        .where(
+            EvaluationAssignment.entretien_id == entretien_id,
+            EvaluationAssignment.evaluator_id == evaluator_id,
+            col(EvaluationAssignment.status).in_([s.value for s in ACTIVE_ASSIGNMENT_STATUSES]),
+        )
+        .with_for_update()
+    ).first()
+    if assignment is None:
+        return False
+
+    assignment.status = EvaluationAssignmentStatus.SOUMISE.value
+    session.add(assignment)
+    session.flush()
+
+    remaining_active = session.exec(
+        select(EvaluationAssignment.id).where(
+            EvaluationAssignment.entretien_id == entretien_id,
+            col(EvaluationAssignment.status).in_([s.value for s in ACTIVE_ASSIGNMENT_STATUSES]),
+        )
+    ).first()
+    if remaining_active is not None:
+        return False
+
+    entretien = session.get(Entretien, entretien_id)
+    if entretien is not None and entretien.statut != StatutEntretien.ANNULE.value:
+        entretien.statut = StatutEntretien.REALISE.value
+        session.add(entretien)
+        session.flush()
+
+        pending_interview = session.exec(
+            select(Entretien.id).where(
+                Entretien.candidature_id == entretien.candidature_id,
+                col(Entretien.statut).notin_(
+                    [StatutEntretien.ANNULE.value, StatutEntretien.REALISE.value]
+                ),
+            )
+        ).first()
+        if pending_interview is None:
+            sync_candidature_status_from_entretien(
+                session,
+                candidature_id=entretien.candidature_id,
+                target_status=StatutCandidature.EVALUEE,
+                actor_id=evaluator_id,
+                commentaire=f"Évaluation(s) soumise(s) pour l'entretien #{entretien_id}.",
+            )
+    return True
+
+
+def list_entretien_summaries_by_scope(
+    session: Session,
+    *,
+    offre_id: int | None = None,
+    offre_ids: Sequence[int] | None = None,
+    candidature_id: int | None = None,
+    entretien_ids: Sequence[int] | None = None,
+    evaluator_id: int | None = None,
+) -> list[EntretienSummaryForEvaluation]:
+    """Retourne les métadonnées d'entretiens filtrées pour le module `evaluations`."""
+    if offre_ids is not None and len(offre_ids) == 0:
+        return []
+    if entretien_ids is not None and len(entretien_ids) == 0:
+        return []
+
+    conditions: list[Any] = []
+    if offre_id is not None:
+        conditions.append(Entretien.offre_id == offre_id)
+    if offre_ids is not None:
+        conditions.append(col(Entretien.offre_id).in_(offre_ids))
+    if candidature_id is not None:
+        conditions.append(Entretien.candidature_id == candidature_id)
+    if entretien_ids is not None:
+        conditions.append(col(Entretien.id).in_(entretien_ids))
+    if evaluator_id is not None:
+        subq = (
+            select(EvaluationAssignment.entretien_id)
+            .where(EvaluationAssignment.evaluator_id == evaluator_id)
+            .distinct()
+        )
+        conditions.append(col(Entretien.id).in_(subq))
+
+    rows = list(
+        session.exec(select(Entretien).where(*conditions).order_by(col(Entretien.id).asc())).all()
+    )
+    if not rows:
+        return []
+
+    found_ids = [_require_id(item.id, "entretien") for item in rows]
+    assign_rows = session.exec(
+        select(EvaluationAssignment)
+        .where(col(EvaluationAssignment.entretien_id).in_(found_ids))
+        .order_by(col(EvaluationAssignment.id).asc())
+    ).all()
+    criteres_by_eid: dict[int, dict[int, tuple[int, ...]]] = defaultdict(dict)
+    for assign in assign_rows:
+        # Garde la dernière affectation non révoquée en priorité.
+        if (
+            assign.evaluator_id not in criteres_by_eid[assign.entretien_id]
+            or assign.status != EvaluationAssignmentStatus.REVOQUEE.value
+        ):
+            criteres_by_eid[assign.entretien_id][assign.evaluator_id] = tuple(
+                int(c) for c in assign.critere_ids
+            )
+
+    return [
+        EntretienSummaryForEvaluation(
+            entretien_id=_require_id(item.id, "entretien"),
+            candidature_id=item.candidature_id,
+            offre_id=item.offre_id,
+            offre_version_id=item.offre_version_id,
+            statut=StatutEntretien(item.statut),
+            assigned_criteres_by_evaluator=criteres_by_eid.get(
+                _require_id(item.id, "entretien"), {}
+            ),
+        )
+        for item in rows
+    ]
+
+
+def get_entretien_notification_details(
+    session: Session,
+    entretien_id: int,
+) -> EntretienNotificationDetails | None:
+    """Retourne les informations d'un entretien + ses plages proposées actives pour les emails."""
+    entretien = session.get(Entretien, entretien_id)
+    if entretien is None:
+        return None
+
+    slot_rows = session.exec(
+        select(ProposedSlot)
+        .where(
+            ProposedSlot.entretien_id == entretien_id,
+            ProposedSlot.statut == StatutProposedSlot.PROPOSE.value,
+        )
+        .order_by(
+            col(ProposedSlot.is_primary).desc(),
+            col(ProposedSlot.debut).asc(),
+            col(ProposedSlot.id).asc(),
+        )
+    ).all()
+
+    return EntretienNotificationDetails(
+        entretien_id=_require_id(entretien.id, "entretien"),
+        candidature_id=entretien.candidature_id,
+        offre_id=entretien.offre_id,
+        type=TypeEntretien(entretien.type),
+        duree_minutes=entretien.duree_minutes,
+        modalite=ModaliteEntretien(entretien.modalite),
+        lieu_ou_lien=entretien.lieu_ou_lien,
+        debut=entretien.debut,
+        fin=entretien.fin,
+        statut=StatutEntretien(entretien.statut),
+        consignes_candidat=entretien.consignes_candidat,
+        proposed_slots=tuple(
+            EntretienNotificationSlot(
+                debut=s.debut,
+                fin=s.fin,
+                is_primary=s.is_primary,
+            )
+            for s in slot_rows
+        ),
     )
