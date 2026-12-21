@@ -579,11 +579,13 @@ def test_list_offre_candidatures_300_cvs_pagination_filters_sort_without_n_plus_
         == 422
     )
 
-    # Comptage SQL strict pour prouver l'absence de requêtes N+1.
+    # Comptage SQL strict pour prouver l'absence de requêtes N+1 (hors SAVEPOINT de la fixture).
     executed_queries: list[str] = []
 
     def _count_queries(*args: Any) -> None:
-        executed_queries.append(args[2])
+        statement = str(args[2]).lstrip()
+        if statement.upper().startswith("SELECT"):
+            executed_queries.append(statement)
 
     event.listen(db_session.get_bind(), "before_cursor_execute", _count_queries)
     try:
