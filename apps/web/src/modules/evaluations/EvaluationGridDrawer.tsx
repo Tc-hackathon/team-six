@@ -1,5 +1,6 @@
-import { type SyntheticEvent, useState } from 'react';
+import { type SyntheticEvent, useMemo, useState } from 'react';
 
+import { useEntretiensQuery } from '@/modules/entretiens';
 import { ApiError } from '@/shared/api/http';
 import { openPanel } from '@/shared/panelStore';
 import {
@@ -36,9 +37,36 @@ export function EvaluationGridDrawer({
   entretienId,
   candidatureId = null,
 }: EvaluationGridDrawerProps) {
-  const query = useMyEvaluationQuery(entretienId);
-  const draftMutation = useSaveEvaluationDraftMutation(entretienId ?? 0);
-  const submitMutation = useSubmitEvaluationMutation(entretienId ?? 0);
+  const needsPicker = entretienId === null;
+  const assignedInterviewsQuery = useEntretiensQuery({ limit: 50 }, { enabled: needsPicker });
+  const selectableInterviews = useMemo(() => {
+    const items = assignedInterviewsQuery.data?.items ?? [];
+    const active = items.filter(
+      (item) => item.statut !== 'ANNULE' && !item.assignments.every((a) => a.status === 'REVOQUEE'),
+    );
+    return active.length > 0 ? active : items;
+  }, [assignedInterviewsQuery.data]);
+
+  const [pickedEntretienId, setPickedEntretienId] = useState<number | null>(null);
+  const effectiveEntretienId = useMemo(() => {
+    if (entretienId !== null) return entretienId;
+    if (
+      pickedEntretienId !== null &&
+      selectableInterviews.some((item) => item.id === pickedEntretienId)
+    ) {
+      return pickedEntretienId;
+    }
+    return selectableInterviews[0]?.id ?? null;
+  }, [entretienId, pickedEntretienId, selectableInterviews]);
+
+  const activeInterviewMeta = useMemo(
+    () => selectableInterviews.find((item) => item.id === effectiveEntretienId) ?? null,
+    [selectableInterviews, effectiveEntretienId],
+  );
+
+  const query = useMyEvaluationQuery(effectiveEntretienId);
+  const draftMutation = useSaveEvaluationDraftMutation(effectiveEntretienId ?? 0);
+  const submitMutation = useSubmitEvaluationMutation(effectiveEntretienId ?? 0);
 
   const evaluation = query.data ?? null;
 
@@ -72,12 +100,16 @@ export function EvaluationGridDrawer({
     setRecommandation(evaluation.recommandation);
   }
 
-  if (entretienId === null) {
+  if (needsPicker && assignedInterviewsQuery.isPending) {
+    return <LoadingState label="Chargement de vos entretiens assignés…" compact />;
+  }
+
+  if (effectiveEntretienId === null) {
     return (
       <EmptyState
         icon={<ClipboardCheckIcon size={20} />}
-        title="Aucun entretien sélectionné"
-        description="Ouvrez une grille depuis « Mes entretiens » pour noter vos critères assignés."
+        title="Aucun entretien assigné"
+        description="Dès qu’un entretien vous est affecté, la grille d’évaluation unique définie par le Manager apparaîtra ici prête à remplir."
       />
     );
   }
@@ -200,13 +232,45 @@ export function EvaluationGridDrawer({
         <div>
           <div className="drh-detail-card__eyebrow">
             <span>Entretien #{evaluation.entretien_id}</span>
-            <span>Candidature #{targetCandidatureId}</span>
+            <span>
+              {activeInterviewMeta?.candidat_nom ?? `Candidature #${String(targetCandidatureId)}`}
+            </span>
+            {activeInterviewMeta?.offre_titre ? (
+              <span>{activeInterviewMeta.offre_titre}</span>
+            ) : null}
             <span className="drh-version-pill">Grille {versionLabel}</span>
           </div>
-          <h3 className="drh-detail-card__title">Grille d’évaluation versionnée</h3>
+          <h3 className="drh-detail-card__title">
+            Grille d’évaluation unique du poste (définie par le Manager)
+          </h3>
         </div>
         <StatusBadge status={evaluation.statut} />
       </header>
+
+      {needsPicker && selectableInterviews.length > 0 ? (
+        <div className="drh-field">
+          <label className="drh-field-label" htmlFor="eval-interview-picker">
+            Candidat / Entretien à évaluer
+          </label>
+          <select
+            id="eval-interview-picker"
+            className="drh-select"
+            value={effectiveEntretienId}
+            onChange={(event) => {
+              setPickedEntretienId(Number(event.target.value));
+              setFeedback(null);
+              setValidationError(null);
+            }}
+          >
+            {selectableInterviews.map((item) => (
+              <option key={item.id} value={item.id}>
+                {item.candidat_nom ?? `Candidature #${String(item.candidature_id)}`} ·{' '}
+                {item.offre_titre ?? `Entretien #${String(item.id)}`} ({item.statut})
+              </option>
+            ))}
+          </select>
+        </div>
+      ) : null}
 
       {feedback ? (
         <div className="drh-banner drh-banner--success" role="status">

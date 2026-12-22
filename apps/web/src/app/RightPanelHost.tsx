@@ -10,6 +10,7 @@ import {
   ManagerDecisionsPanel,
   ManagerDemandeDrawer,
   ManagerDemandesPanel,
+  ManagerEvaluationGridBuilder,
   SuiviDemandesPanel,
 } from '@/modules/demandes';
 import { DocumentViewerDrawer, parseDocumentViewerPayload } from '@/modules/documents';
@@ -137,6 +138,13 @@ function renderSpecializedPanel(panel: PanelDescriptor) {
       return <SuiviDemandesPanel key={panel.id} />;
     case 'manager-nouvelle-demande':
       return <ManagerDemandeDrawer key={panel.id} initialPayload={panel.payload} />;
+    case 'manager-grille-evaluation':
+      return (
+        <ManagerEvaluationGridBuilder
+          key={panel.id}
+          initialDemandeId={readNumericPayload(panel.payload, ['demande_id', 'demandeId'])}
+        />
+      );
     case 'manager-decisions':
       return <ManagerDecisionsPanel key={panel.id} initialPayload={panel.payload} />;
     case 'drh-demandes':

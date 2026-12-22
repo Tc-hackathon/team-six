@@ -58,6 +58,16 @@ const PANELS: Readonly<Record<string, SidebarPanelItem>> = {
     icon: FilePlusIcon,
     ownerTag: 'FE-02',
   },
+  managerGrilleEvaluation: {
+    id: 'manager-grille-evaluation',
+    kind: 'manager-grille-evaluation',
+    label: 'Grille d’évaluation',
+    subtitle: 'Grille unique par poste pour les évaluateurs',
+    description:
+      'Définissez la grille de critères pondérés unique pour chaque poste, transmise automatiquement aux évaluateurs opérationnels.',
+    icon: ClipboardCheckIcon,
+    ownerTag: 'FE-02',
+  },
   managerDecisions: {
     id: 'manager-decisions',
     kind: 'manager-decisions',
@@ -162,9 +172,19 @@ const PANELS: Readonly<Record<string, SidebarPanelItem>> = {
     id: 'eval-ope-entretiens',
     kind: 'eval-ope-entretiens',
     label: 'Mes entretiens',
-    subtitle: 'Dossiers assignés et grilles',
+    subtitle: 'Dossiers assignés et préparation',
     description:
-      'Consultez uniquement les candidats qui vous sont assignés et soumettez vos grilles d’évaluation.',
+      'Consultez uniquement les candidats qui vous sont assignés et accédez à leurs dossiers.',
+    icon: CalendarIcon,
+    ownerTag: 'FE-07',
+  },
+  evalOpeGrilles: {
+    id: 'evaluation-grille',
+    kind: 'evaluation-grille',
+    label: 'Grilles d’évaluation',
+    subtitle: 'Remplir la grille unique du Manager',
+    description:
+      'Notez vos candidats assignés (1 à 5) sur la grille unique définie par le Manager pour chaque poste.',
     icon: ClipboardCheckIcon,
     ownerTag: 'FE-07',
   },
@@ -238,6 +258,7 @@ const ROLE_WORKSPACES: Readonly<Record<Exclude<UserRole, 'candidat'>, RoleWorksp
       'suiviDemandes',
       'managerDemandes',
       'managerNouvelleDemande',
+      'managerGrilleEvaluation',
       'managerDecisions',
     ),
     chatSuggestions: [
@@ -414,7 +435,12 @@ const ROLE_WORKSPACES: Readonly<Record<Exclude<UserRole, 'candidat'>, RoleWorksp
   evaluateur: {
     tagline: 'Préparez vos entretiens assignés, déclarez vos créneaux et soumettez vos grilles.',
     composerPlaceholder: 'Préparez un entretien assigné ou consultez vos grilles à soumettre…',
-    panels: requirePanels('suiviDemandes', 'evalOpeEntretiens', 'evalOpeDisponibilites'),
+    panels: requirePanels(
+      'suiviDemandes',
+      'evalOpeEntretiens',
+      'evalOpeGrilles',
+      'evalOpeDisponibilites',
+    ),
     chatSuggestions: [
       {
         id: 'chat-evo-entretiens',

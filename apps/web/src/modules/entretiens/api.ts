@@ -209,10 +209,14 @@ export function fetchEvaluateursDirectory(
   );
 }
 
-export function useEntretiensQuery(filters: EntretiensFilters = {}) {
+export function useEntretiensQuery(
+  filters: EntretiensFilters = {},
+  options?: { enabled?: boolean },
+) {
   return useQuery({
     queryKey: entretiensKeys.list(filters),
     queryFn: ({ signal }) => fetchEntretiens(filters, signal),
+    enabled: options?.enabled ?? true,
     staleTime: 10_000,
   });
 }
