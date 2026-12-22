@@ -130,6 +130,7 @@ class DemandePartielle(BaseModel):
     missions: list[str] = Field(default_factory=list)
     criteres: list[CritereDemandeDraft] = Field(default_factory=list)
     langues: list[str] = Field(default_factory=list)
+    confirmed_challenges: list[str] = Field(default_factory=list)
 
 
 class A1GrillMeResult(BaseModel):
@@ -278,7 +279,62 @@ def _merge_drafts(
             if _normalize(lang) not in seen_l:
                 merged.langues.append(lang)
                 seen_l.add(_normalize(lang))
+    if candidate.confirmed_challenges:
+        seen_ch = set(merged.confirmed_challenges)
+        for ch in candidate.confirmed_challenges:
+            if ch not in seen_ch:
+                merged.confirmed_challenges.append(ch)
+                seen_ch.add(ch)
     return merged
+
+
+def _strip_unmentioned_hallucinations(
+    draft: DemandePartielle,
+    *,
+    existing: DemandePartielle | None,
+    message: str,
+) -> DemandePartielle:
+    """Empêche le LLM d'inventer cause, effectif ou wilaya absents du message Manager."""
+    norm = _normalize(message)
+    cleaned = draft.model_copy(deep=True)
+
+    cause_keywords = (
+        "creation",
+        "nouveau poste",
+        "renforcer",
+        "remplacement",
+        "remplacer",
+        "depart",
+        "surcroit",
+        "hausse",
+        "pic",
+    )
+    if (
+        (existing is None or existing.cause is None)
+        and cleaned.cause is not None
+        and not any(kw in norm for kw in cause_keywords)
+    ):
+        cleaned.cause = None
+
+    has_headcount_cue = bool(
+        re.search(r"\b\d+\s*(?:postes?|profils?|personnes?)\b", norm)
+        or any(re.search(rf"\b{word}\s+(?:postes?|profils?)\b", norm) for word in _WORD_NUMBERS)
+        or _extract_places_from_text(message, norm)
+    )
+    if (
+        (existing is None or existing.nb_postes is None)
+        and cleaned.nb_postes is not None
+        and not has_headcount_cue
+    ):
+        cleaned.nb_postes = None
+
+    if (existing is None or not existing.postes_par_lieu) and cleaned.postes_par_lieu:
+        kept_places = {
+            city: cnt for city, cnt in cleaned.postes_par_lieu.items() if _normalize(city) in norm
+        }
+        cleaned.postes_par_lieu = kept_places
+
+    return cleaned
 
 
 def _apply_reclassification_commands(draft: DemandePartielle, norm: str) -> None:
@@ -295,6 +351,12 @@ def _apply_reclassification_commands(draft: DemandePartielle, norm: str) -> None
         for crit in draft.criteres:
             if any(ik in _normalize(crit.libelle) for ik in _INTERNAL_TOOL_KEYWORDS):
                 crit.niveau = "FORMABLE"
+    elif (
+        "garder" in norm
+        and ("outil interne" in norm or "doxa" in norm)
+        and "internal_tool" not in draft.confirmed_challenges
+    ):
+        draft.confirmed_challenges.append("internal_tool")
 
     if any(
         kw in norm
@@ -308,6 +370,15 @@ def _apply_reclassification_commands(draft: DemandePartielle, norm: str) -> None
         for crit in draft.criteres:
             if _EXP_YEARS_RE.search(crit.libelle) and crit.niveau == "INDISPENSABLE":
                 crit.niveau = "IMPORTANT"
+    elif (
+        "garder" in norm
+        and "experience" in norm
+        and "experience_years" not in draft.confirmed_challenges
+    ):
+        draft.confirmed_challenges.append("experience_years")
+
+    if "garder" in norm and "polyvalent" in norm and "polyvalent" not in draft.confirmed_challenges:
+        draft.confirmed_challenges.append("polyvalent")
 
 
 def reconstruct_draft_from_panel_params(
@@ -359,6 +430,11 @@ def reconstruct_draft_from_panel_params(
         for lang in (params.get("langues") or [])
         if isinstance(lang, str) and lang.strip()
     ]
+    confirmed_challenges = [
+        ch.strip()
+        for ch in (params.get("grill_confirmed_challenges") or [])
+        if isinstance(ch, str) and ch.strip()
+    ]
 
     draft = DemandePartielle(
         intitule=intitule,
@@ -368,6 +444,7 @@ def reconstruct_draft_from_panel_params(
         missions=missions,
         criteres=criteres,
         langues=langues,
+        confirmed_challenges=confirmed_challenges,
     )
     raw_turn = params.get("grill_turn")
     turn = int(raw_turn) if isinstance(raw_turn, int) else 1
@@ -517,7 +594,11 @@ def validate_and_challenge_demande(draft: DemandePartielle) -> tuple[list[str], 
             )
 
     # Challenge sur intitulé trop vague (« polyvalent »)
-    if draft.intitule and "polyvalent" in _normalize(draft.intitule):
+    if (
+        draft.intitule
+        and "polyvalent" in _normalize(draft.intitule)
+        and "polyvalent" not in draft.confirmed_challenges
+    ):
         alertes.append(
             "L'intitulé « développeur polyvalent » est trop large : précisez le cœur de métier "
             "en critères INDISPENSABLE et basculez les compétences secondaires en FORMABLE."
@@ -528,13 +609,20 @@ def validate_and_challenge_demande(draft: DemandePartielle) -> tuple[list[str], 
         if crit.niveau != "INDISPENSABLE":
             continue
         m_exp = _EXP_YEARS_RE.search(crit.libelle)
-        if m_exp and int(m_exp.group(1)) >= 3:
+        if (
+            m_exp
+            and int(m_exp.group(1)) >= 3
+            and "experience_years" not in draft.confirmed_challenges
+        ):
             alertes.append(
                 f"Critère « {crit.libelle} » en INDISPENSABLE : est-ce réellement éliminatoire "
                 "ou peut-il être classé IMPORTANT ?"
             )
         norm_lib = _normalize(crit.libelle)
-        if any(kw in norm_lib for kw in _INTERNAL_TOOL_KEYWORDS):
+        if (
+            any(kw in norm_lib for kw in _INTERNAL_TOOL_KEYWORDS)
+            and "internal_tool" not in draft.confirmed_challenges
+        ):
             alertes.append(
                 f"Critère « {crit.libelle} » est spécifique à Doxa : proposez-le en FORMABLE "
                 "(acquérable à l'intégration) plutôt qu'INDISPENSABLE."
@@ -581,46 +669,51 @@ def _build_grill_quick_choices(
     alertes: list[str],
     departement: DepartmentProfile,
 ) -> list[str]:
-    """Génère 2 à 4 réponses rapides cliquables adaptées au prochain nœud Grill-me."""
-    choices: list[str] = []
+    """Génère des réponses rapides explicites et ciblées sur LA prochaine étape prioritaire."""
+    # Priorité 1 : combler les informations obligatoires manquantes (1 étape à la fois)
+    if "cause" in manquants:
+        return [
+            "Cause : Création de poste",
+            "Cause : Remplacement suite à départ",
+            "Cause : Hausse d'activité",
+        ]
+    if "nb_postes" in manquants or "postes_par_lieu" in manquants:
+        default_city = departement.lieux_defaut[0] if departement.lieux_defaut else "Alger"
+        return [
+            f"1 poste à {default_city}",
+            f"2 postes à {default_city}",
+            f"2 postes : 1 {default_city}, 1 Oran",
+        ]
+    if "missions" in manquants:
+        return [
+            "Missions : concevoir et développer les fonctionnalités clés, tester et documenter",
+            "Missions : piloter le portefeuille clients, analyser les besoins et assurer le suivi",
+        ]
+    if "criteres_indispensables" in manquants:
+        top_tools = ", ".join(departement.outils_courants[:2]) or "Compétences cœur métier"
+        return [f"Critères indispensables : {top_tools}"]
 
-    # Priorité 1 : résoudre les challenges Nassim en 1 clic
+    # Priorité 2 : résoudre le premier challenge Nassim actif avec choix OUI / NON explicites
     for alerte in alertes:
         low = _normalize(alerte)
-        if "formable" in low and "Reclasser l'outil interne en FORMABLE" not in choices:
-            choices.append("Reclasser l'outil interne en FORMABLE")
-        elif "important" in low and "Passer l'expérience en IMPORTANT" not in choices:
-            choices.append("Passer l'expérience en IMPORTANT")
-        elif "polyvalent" in low:
-            choices.append("Intitulé : Développeur Full-Stack Python / React")
-
-    # Priorité 2 : combler le premier pilier manquant avec des choix concrets
-    if "cause" in manquants and len(choices) < 4:
-        choices.extend(
-            [
-                "Cause : Création de poste",
-                "Cause : Remplacement suite à départ",
-                "Cause : Hausse d'activité",
+        if "polyvalent" in low:
+            return [
+                "Intitulé : Développeur Full-Stack Python / React",
+                "Intitulé : Développeur Backend Python",
+                "Garder l'intitulé polyvalent",
             ]
-        )
-    elif ("nb_postes" in manquants or "postes_par_lieu" in manquants) and len(choices) < 4:
-        default_city = departement.lieux_defaut[0] if departement.lieux_defaut else "Alger"
-        choices.extend(
-            [
-                f"1 poste à {default_city}",
-                f"2 postes à {default_city}",
-                f"2 postes : 1 {default_city}, 1 Oran",
+        if "specifique a doxa" in low or "outil interne" in low:
+            return [
+                "Oui, reclasser l'outil interne en FORMABLE (recommandé)",
+                "Non, garder l'outil interne en INDISPENSABLE",
             ]
-        )
-    elif "missions" in manquants and len(choices) < 4:
-        choices.append(
-            "Missions : concevoir les fonctionnalités clés, assurer la qualité et documenter"
-        )
-    elif "criteres_indispensables" in manquants and len(choices) < 4:
-        top_tools = ", ".join(departement.outils_courants[:2]) or "Compétences cœur métier"
-        choices.append(f"Critères indispensables : {top_tools}")
+        if "important" in low:
+            return [
+                "Oui, passer l'expérience en IMPORTANT (recommandé)",
+                "Non, garder l'expérience en INDISPENSABLE",
+            ]
 
-    return list(dict.fromkeys(choices))[:4]
+    return []
 
 
 def _build_draft_panel_params(
@@ -661,6 +754,7 @@ def _build_draft_panel_params(
         "grill_alertes": alerts_list,
         "grill_questions": questions_list,
         "grill_quick_choices": choices_list,
+        "grill_confirmed_challenges": list(draft.confirmed_challenges),
         "department_name": department_name,
     }
     return params
@@ -775,12 +869,16 @@ def build_a1_grill_me_graph(
                 "### INSTRUCTIONS\n"
                 "1. Fusionne le nouveau message du Manager (`<MESSAGE_MANAGER>`) avec le "
                 "`BROUILLON_ACTUEL` ci-dessous sans jamais effacer un champ déjà confirmé.\n"
-                "2. Si le Manager répond à un challenge (ex. reclasser un outil interne en "
+                "2. NE DEVINE JAMAIS un champ non mentionné explicitement par le Manager : "
+                "si la cause n'est pas dite, laisse `cause=null` ; si le nombre de postes "
+                "n'est pas dit, laisse `nb_postes=null` ; si aucune ville/wilaya n'est citée, "
+                "laisse `postes_par_lieu={}`.\n"
+                "3. Si le Manager répond à un challenge (ex. reclasser un outil interne en "
                 "FORMABLE, passer l'expérience en IMPORTANT, ou préciser un intitulé), applique "
                 "exactement cette modification.\n"
-                "3. N'invente aucun critère obligatoire non mentionné ; distingue clairement "
+                "4. N'invente aucun critère obligatoire non mentionné ; distingue clairement "
                 "INDISPENSABLE, IMPORTANT et FORMABLE.\n"
-                "4. Retourne strictement une `DemandePartielle` valide."
+                "5. Retourne strictement une `DemandePartielle` valide."
             )
             messages: list[BaseMessage] = [
                 SystemMessage(content=system_prompt),
@@ -801,8 +899,19 @@ def build_a1_grill_me_graph(
                     if isinstance(raw, DemandePartielle)
                     else DemandePartielle.model_validate(raw)
                 )
+                extracted = _strip_unmentioned_hallucinations(
+                    extracted, existing=existing, message=state["message"]
+                )
                 draft = _merge_drafts(existing, extracted)
                 _apply_reclassification_commands(draft, _normalize(state["message"]))
+                # Capture aussi un intitulé explicite ("Intitulé : ...") même si le LLM l'omet
+                m_title = re.search(
+                    r"(?:intitule|poste)\s*[:=-]\s*([^\n.;,]{3,120})",
+                    state["message"],
+                    re.IGNORECASE,
+                )
+                if m_title:
+                    draft.intitule = m_title.group(1).strip()
             except (ValidationError, Exception):
                 draft = extract_demande_deterministic(
                     state["message"], departement=dept, exemples=examples, existing=existing

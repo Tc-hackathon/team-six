@@ -57,6 +57,7 @@ export interface InlineChatSurfaceProps {
   directive: OpenPanelDirective;
   userRole: UserRole;
   summaryText?: string;
+  defaultExpanded?: boolean;
   onSelectPrompt?: (prompt: string) => void;
 }
 
@@ -69,9 +70,17 @@ export function InlineChatSurface({
   directive,
   userRole,
   summaryText,
+  defaultExpanded = true,
   onSelectPrompt,
 }: InlineChatSurfaceProps) {
-  const [isExpanded, setIsExpanded] = useState(true);
+  const [expandOverride, setExpandOverride] = useState<{
+    forDefault: boolean;
+    value: boolean;
+  } | null>(null);
+  const isExpanded =
+    expandOverride !== null && expandOverride.forDefault === defaultExpanded
+      ? expandOverride.value
+      : defaultExpanded;
   const params = directive.params as Readonly<Record<string, unknown>>;
   const offreId = readPositiveInt(params, ['offre_id', 'offreId']);
   const demandeId = readPositiveInt(params, ['demande_id', 'demandeId']);
@@ -191,7 +200,7 @@ export function InlineChatSurface({
           className="btn btn--ghost btn--sm"
           aria-expanded={isExpanded}
           onClick={() => {
-            setIsExpanded((prev) => !prev);
+            setExpandOverride({ forDefault: defaultExpanded, value: !isExpanded });
           }}
         >
           {isExpanded ? 'Réduire' : 'Déplier'}
