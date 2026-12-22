@@ -483,6 +483,7 @@ def index_document(
     overlap_chars: int = DEFAULT_OVERLAP_CHARS,
     reference_date: date | None = None,
     auto_commit: bool = True,
+    graceful_extraction_fallback: bool = False,
 ) -> IndexingResult:
     """Indexe (ou ré-indexe de manière idempotente) un document dans `document_chunks`.
 
@@ -491,10 +492,24 @@ def index_document(
     2. Extraction du texte PDF natif (`pypdf`) et découpage sémantique par section.
     3. Extraction structurée des expériences (`experience_extraite`, `duree_mois` en Python).
     4. Calcul des embeddings vectoriels et écriture atomique (`pgvector` + `to_tsvector('french')`).
+
+    Si `graceful_extraction_fallback=True` (tâches de fond à l'upload), une panne transitoire du
+    LLM d'extraction n'empêche pas la persistance des chunks, vecteurs `pgvector` et `tsv` FTS.
     """
     store = document_store if document_store is not None else SqlDocumentStore()
     active_embedder = embedder if embedder is not None else _resolve_default_embedder()
-    active_extractor = extractor if extractor is not None else _resolve_default_extractor()
+    active_extractor: ExperienceExtractor | None
+    try:
+        active_extractor = extractor if extractor is not None else _resolve_default_extractor()
+    except Exception:
+        if not graceful_extraction_fallback:
+            raise
+        logger.warning(
+            "Extracteur LLM indisponible pour document_id=%s : indexation vectorielle+FTS seule.",
+            document_id,
+            exc_info=True,
+        )
+        active_extractor = None
 
     document = store.get_document(session, document_id)
     if document is None:
@@ -510,7 +525,22 @@ def index_document(
     if not chunks:
         raise PdfExtractionError(f"Aucun chunk généré pour le document id={document_id}.")
 
-    experiences = active_extractor.extract_from_chunks(chunks, reference_date=reference_date)
+    experiences: list[ExtractedExperience] = []
+    if active_extractor is not None:
+        try:
+            experiences = active_extractor.extract_from_chunks(
+                chunks, reference_date=reference_date
+            )
+        except Exception:
+            if not graceful_extraction_fallback:
+                raise
+            logger.warning(
+                "Extraction structurée ignorée (repli gracieux) pour document_id=%s : "
+                "chunks et embeddings conservés.",
+                document_id,
+                exc_info=True,
+            )
+            experiences = []
     raw_vectors = active_embedder.embed_documents([chunk.contenu for chunk in chunks])
     validated_vectors = _validate_embeddings(
         raw_vectors,

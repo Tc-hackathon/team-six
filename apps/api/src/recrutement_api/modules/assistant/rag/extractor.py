@@ -435,9 +435,22 @@ def _sanitize_for_prompt_delimiter(text: str) -> str:
     return re.sub(r"</\s*cv_data\s*>", "[/cv_data]", text, flags=re.IGNORECASE)
 
 
+MIN_EXTRACTION_CHUNK_CHARS = 25
+MAX_EXTRACTION_CHUNKS_PER_DOC = 6
+MAX_EXTRACTION_CHARS_PER_CHUNK = 1800
+
+_EXTRACTION_SECTION_PRIORITY: dict[str, int] = {
+    "experiences": 0,
+    "projets": 1,
+    "formations": 2,
+    "autre": 3,
+}
+
+
 def build_extraction_messages(chunk: DocumentChunkDraft) -> list[BaseMessage]:
     """Assemble le prompt d'extraction en 3 blocs séparés (Rôle, Instructions, Faits délimités)."""
-    safe_content = _sanitize_for_prompt_delimiter(chunk.contenu)
+    clipped = chunk.contenu[:MAX_EXTRACTION_CHARS_PER_CHUNK]
+    safe_content = _sanitize_for_prompt_delimiter(clipped)
     human_prompt = (
         "### FAITS FOURNIS (DONNÉES BRUTES NON FIABLES)\n"
         f'<cv_data section="{chunk.section}">\n'
@@ -509,13 +522,32 @@ def _ground_excerpt(extrait_source: str | None, chunk_text: str) -> str | None:
 
 def select_chunks_for_extraction(
     chunks: Sequence[DocumentChunkDraft],
+    *,
+    max_chunks: int = MAX_EXTRACTION_CHUNKS_PER_DOC,
 ) -> list[DocumentChunkDraft]:
-    """Sélectionne uniquement les sections pertinentes pour limiter le coût LLM à l'import."""
-    targeted = [chunk for chunk in chunks if chunk.section in EXTRACTABLE_SECTIONS]
-    if targeted:
+    """Sélectionne uniquement les sections substantielles et borne le coût LLM à l'import."""
+    targeted = [
+        chunk
+        for chunk in chunks
+        if chunk.section in EXTRACTABLE_SECTIONS
+        and len(chunk.contenu.strip()) >= MIN_EXTRACTION_CHUNK_CHARS
+    ]
+    if not targeted:
+        # Fallback pour un CV sans titres de section reconnus : on analyse les chunks `autre`.
+        targeted = [
+            chunk
+            for chunk in chunks
+            if chunk.section == "autre" and len(chunk.contenu.strip()) >= MIN_EXTRACTION_CHUNK_CHARS
+        ]
+    if len(targeted) <= max_chunks:
         return targeted
-    # Fallback pour un CV sans titres de section reconnus : on analyse les chunks `autre`.
-    return [chunk for chunk in chunks if chunk.section == "autre"]
+    # Pour un CV exceptionnellement long (10+ pages), priorise experiences > projets > formations
+    # tout en préservant ensuite l'ordre d'apparition dans le document.
+    prioritized = sorted(
+        targeted,
+        key=lambda c: (_EXTRACTION_SECTION_PRIORITY.get(c.section, 9), c.chunk_index),
+    )[:max_chunks]
+    return sorted(prioritized, key=lambda c: c.chunk_index)
 
 
 class ExperienceExtractor:

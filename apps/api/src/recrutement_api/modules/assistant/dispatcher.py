@@ -1163,15 +1163,7 @@ def _run_a4_deterministic_fallback(
             f"{len(retained)} profil(s) retenu(s) avec preuves vérifiées "
             f"({len(weak_mentions)} mention(s) faible(s) écartée(s))."
         ),
-        "open_panel": (
-            OpenPanelDirective(
-                panel_id="candidatures_kanban",
-                params={"offre_id": offre_id} if offre_id else {},
-                title=f"Candidatures · Offre #{offre_id}" if offre_id else "Candidatures",
-            ).model_dump(mode="json")
-            if auth_user.role == UserRole.RECRUTEUR and offre_id is not None
-            else None
-        ),
+        "open_panel": None,
         "ui_blocks": [card.model_dump(mode="json")],
     }
 
@@ -2401,23 +2393,10 @@ def build_live_subgraph_dispatcher(
                     offre_id=explicit_offre_id,
                     candidature_id=candidature_id,
                 )
-            open_panel = (
-                OpenPanelDirective(
-                    panel_id="candidatures_kanban",
-                    params={"offre_id": explicit_offre_id} if explicit_offre_id else {},
-                    title=(
-                        f"Candidatures · Offre #{explicit_offre_id}"
-                        if explicit_offre_id
-                        else "Candidatures"
-                    ),
-                ).model_dump(mode="json")
-                if context.role == "recruteur" and explicit_offre_id is not None
-                else None
-            )
             return {
                 "reply_status": cast(AssistantStatus, rag_res.status),
                 "reply_message": rag_res.message,
-                "open_panel": open_panel,
+                "open_panel": None,
                 "ui_blocks": _map_a4_ui_blocks(
                     rag_res,
                     session=session,

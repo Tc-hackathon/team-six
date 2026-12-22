@@ -1039,3 +1039,70 @@ def test_sql_document_store_integrates_with_documents_and_candidatures_tables(
     assert result.candidature_id == 701
     assert result.canal_source == "CABINET"
     assert 910004 not in sql_store.list_pending_document_ids(db_session)
+
+
+def test_extractor_caps_chunks_per_doc_and_ingestion_graceful_fallback_keeps_chunks(
+    db_session: Session,
+) -> None:
+    """Borne les appels LLM à l'import et conserve chunks/vecteurs en repli gracieux."""
+    from recrutement_api.modules.assistant.rag.extractor import (
+        MAX_EXTRACTION_CHUNKS_PER_DOC,
+        select_chunks_for_extraction,
+    )
+
+    many_chunks = [
+        DocumentChunkDraft(
+            section="formations" if i % 2 == 0 else "experiences",
+            chunk_index=i,
+            contenu=f"Expérience détaillée numéro {i} en analyse de données Power BI et SQL.",
+            page_start=1,
+            page_end=1,
+        )
+        for i in range(12)
+    ]
+    many_chunks.append(
+        DocumentChunkDraft(
+            section="experiences",
+            chunk_index=12,
+            contenu="Court",  # < 25 car. : ignoré
+            page_start=1,
+            page_end=1,
+        )
+    )
+    selected = select_chunks_for_extraction(many_chunks)
+    assert len(selected) == MAX_EXTRACTION_CHUNKS_PER_DOC
+    assert all(len(c.contenu) >= 25 for c in selected)
+    # Les expériences sont priorisées sur les formations quand on dépasse le plafond
+    assert sum(1 for c in selected if c.section == "experiences") == MAX_EXTRACTION_CHUNKS_PER_DOC
+
+    # Repli gracieux : même si l'extracteur LLM échoue, les chunks & vecteurs pgvector sont sauvés
+    doc = DocumentRecord(
+        id=910003,
+        candidature_id=503,
+        offre_id=42,
+        canal_source="CABINET",
+        nom_fichier="cv_fallback.pdf",
+        chemin_stockage="cv_fallback.pdf",
+        raw_bytes=_build_unicode_pdf(
+            [
+                [
+                    "EXPÉRIENCES PROFESSIONNELLES",
+                    "Data Analyst bancaire chez BNA — Power BI et SQL pendant 36 mois.",
+                ]
+            ]
+        ),
+    )
+    store = InMemoryDocumentStore(documents={doc.id: doc})
+    broken_llm = ScriptedChatModel([RuntimeError("Passerelle LLM temporairement indisponible")])
+    result = index_document(
+        db_session,
+        doc.id,
+        document_store=store,
+        embedder=DeterministicEmbedder(),
+        extractor=ExperienceExtractor(broken_llm, max_retries=0),
+        graceful_extraction_fallback=True,
+        auto_commit=False,
+    )
+    assert result.chunks_count >= 1
+    assert result.experiences_count == 0
+    assert doc.id in store.indexed_at

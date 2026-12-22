@@ -38,6 +38,7 @@ DEFAULT_TOP_K = 12
 MAX_TOP_K = 50
 DEFAULT_RRF_K = 60
 DEFAULT_MIN_VECTOR_SIMILARITY = 0.35
+DEFAULT_MAX_CHUNKS_PER_CANDIDATE = 2
 
 MatchKind = Literal["primary", "weak_mention"]
 
@@ -297,44 +298,78 @@ _HYBRID_SEARCH_SQL = text(
               OR c.matches_structured_strict
               OR (:include_weak_mentions AND c.matches_structured_weak)
           )
+    ),
+    ranked_rrf AS (
+        SELECT
+            e.chunk_id,
+            e.document_id,
+            e.offre_id,
+            e.candidature_id,
+            e.canal_source,
+            e.section,
+            e.page_start,
+            e.page_end,
+            e.contenu,
+            e.vector_score,
+            e.fts_score,
+            e.match_kind,
+            (
+                CASE
+                    WHEN e.vector_score >= :min_vector_similarity
+                        THEN 1.0 / (:rrf_k + e.vec_rank)
+                    ELSE 0.0
+                END
+                + CASE
+                    WHEN e.fts_rank IS NOT NULL
+                        THEN 1.0 / (:rrf_k + e.fts_rank)
+                    ELSE 0.0
+                END
+                + CASE
+                    WHEN e.match_kind = 'primary'
+                        THEN 1.0 / :rrf_k
+                    ELSE 0.0
+                END
+            )::double precision AS rrf_score
+        FROM eligible e
+    ),
+    diversified AS (
+        SELECT
+            r.*,
+            ROW_NUMBER() OVER (
+                PARTITION BY r.candidature_id, r.match_kind
+                ORDER BY
+                    r.rrf_score DESC,
+                    r.fts_score DESC,
+                    r.vector_score DESC,
+                    r.chunk_id ASC
+            ) AS cand_rank
+        FROM ranked_rrf r
     )
     SELECT
-        e.chunk_id,
-        e.document_id,
-        e.offre_id,
-        e.candidature_id,
-        e.canal_source,
-        e.section,
-        e.page_start,
-        e.page_end,
-        e.contenu,
-        e.vector_score,
-        e.fts_score,
-        e.match_kind,
-        (
-            CASE
-                WHEN e.vector_score >= :min_vector_similarity
-                    THEN 1.0 / (:rrf_k + e.vec_rank)
-                ELSE 0.0
-            END
-            + CASE
-                WHEN e.fts_rank IS NOT NULL
-                    THEN 1.0 / (:rrf_k + e.fts_rank)
-                ELSE 0.0
-            END
-            + CASE
-                WHEN e.match_kind = 'primary'
-                    THEN 1.0 / :rrf_k
-                ELSE 0.0
-            END
-        )::double precision AS rrf_score
-    FROM eligible e
+        d.chunk_id,
+        d.document_id,
+        d.offre_id,
+        d.candidature_id,
+        d.canal_source,
+        d.section,
+        d.page_start,
+        d.page_end,
+        d.contenu,
+        d.vector_score,
+        d.fts_score,
+        d.match_kind,
+        d.rrf_score
+    FROM diversified d
+    WHERE (
+        CAST(:max_chunks_per_candidate AS integer) IS NULL
+        OR d.cand_rank <= CAST(:max_chunks_per_candidate AS integer)
+    )
     ORDER BY
-        CASE WHEN e.match_kind = 'primary' THEN 0 ELSE 1 END ASC,
-        rrf_score DESC,
-        e.fts_score DESC,
-        e.vector_score DESC,
-        e.chunk_id ASC
+        CASE WHEN d.match_kind = 'primary' THEN 0 ELSE 1 END ASC,
+        d.rrf_score DESC,
+        d.fts_score DESC,
+        d.vector_score DESC,
+        d.chunk_id ASC
     LIMIT :limit
     """
 ).bindparams(
@@ -351,6 +386,7 @@ _HYBRID_SEARCH_SQL = text(
     bindparam("include_weak_mentions", type_=Boolean),
     bindparam("min_vector_similarity", type_=Float),
     bindparam("rrf_k", type_=Integer),
+    bindparam("max_chunks_per_candidate", type_=Integer),
     bindparam("limit", type_=Integer),
 )
 
@@ -502,20 +538,25 @@ def search_documents(
     rrf_k: int = DEFAULT_RRF_K,
     min_vector_similarity: float = DEFAULT_MIN_VECTOR_SIMILARITY,
     include_weak_mentions: bool = True,
+    max_chunks_per_candidate: int | None = None,
 ) -> list[Passage]:
     """Exécute la recherche hybride (pgvector + FTS français + RRF) pré-filtrée par ABAC.
 
-    Garanties de sécurité :
+    Garanties de sécurité et de diversité :
     - Si `allowed_candidature_ids` est vide, retourne immédiatement `[]` sans exécuter de requête.
     - Si `requete.candidature_id` est hors de `allowed_candidature_ids`, retourne `[]` (un filtre
       utilisateur ou LLM ne peut jamais élargir le périmètre de droits).
     - En SQL, la CTE `allowed_chunks AS MATERIALIZED` applique `candidature_id = ANY(:allowed_ids)`
       **avant** le calcul de distance cosinus `pgvector` et le scoring `ts_rank_cd`.
+    - Lorsque `max_chunks_per_candidate` est défini, plafonne en SQL le nombre de passages retenus
+      par candidat afin d'éviter qu'un CV très long n'écrase les autres candidats sur 300+ CV.
     """
     if limit <= 0 or limit > MAX_TOP_K:
         raise ValueError(f"limit doit être compris entre 1 et {MAX_TOP_K}.")
     if rrf_k <= 0:
         raise ValueError("rrf_k doit être strictement positif.")
+    if max_chunks_per_candidate is not None and max_chunks_per_candidate <= 0:
+        raise ValueError("max_chunks_per_candidate doit être strictement positif.")
 
     allowed_ids = sorted({int(cid) for cid in allowed_candidature_ids})
     if not allowed_ids:
@@ -542,6 +583,15 @@ def search_documents(
     query_vec = _embed_query_vector(active_embedder, embedding_input)
     query_vec_literal = _format_pgvector_literal(query_vec)
 
+    effective_min_sim = float(min_vector_similarity)
+    embedder_min_sim = getattr(active_embedder, "recommended_min_similarity", None)
+    if (
+        min_vector_similarity == DEFAULT_MIN_VECTOR_SIMILARITY
+        and isinstance(embedder_min_sim, (int, float))
+        and not isinstance(embedder_min_sim, bool)
+    ):
+        effective_min_sim = float(embedder_min_sim)
+
     params: dict[str, Any] = {
         "allowed_ids": allowed_ids,
         "filter_offre_id": requete.offre_id,
@@ -554,8 +604,9 @@ def search_documents(
         "filter_duree_min": filter_duree_min,
         "has_structured_filters": has_structured_filters,
         "include_weak_mentions": include_weak_mentions,
-        "min_vector_similarity": float(min_vector_similarity),
+        "min_vector_similarity": effective_min_sim,
         "rrf_k": int(rrf_k),
+        "max_chunks_per_candidate": max_chunks_per_candidate,
         "limit": int(limit),
     }
 

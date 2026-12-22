@@ -54,7 +54,12 @@ def index_document_background(document_id: int, storage_root: Path) -> None:
         from recrutement_api.modules.assistant.rag.ingestion import index_document
 
         with Session(get_engine()) as bg_session:
-            result = index_document(bg_session, document_id, base_storage_dir=storage_root)
+            result = index_document(
+                bg_session,
+                document_id,
+                base_storage_dir=storage_root,
+                graceful_extraction_fallback=True,
+            )
             logger.info(
                 "Auto-indexation RAG réussie pour document_id=%s (%d chunks, %d expériences)",
                 document_id,
