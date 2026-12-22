@@ -16,6 +16,17 @@ from recrutement_api.core.db import get_engine
 from recrutement_api.core.security import hash_password
 from recrutement_api.modules.auth.models import User, UserRole
 from recrutement_api.modules.candidatures.models import Motif, MotifApplicableA
+from recrutement_api.modules.organisation.models import Department
+
+STANDARD_DEPARTMENTS: tuple[tuple[str, list[str]], ...] = (
+    ("Direction Générale", ["Français", "Anglais"]),
+    ("Ressources Humaines", ["Français", "Arabe"]),
+    ("Tech & Data", ["Français", "Anglais"]),
+    ("Commercial", ["Français", "Arabe"]),
+    ("Finance", ["Français", "Anglais"]),
+    ("Marketing", ["Français", "Anglais"]),
+    ("Opérations", ["Français", "Arabe"]),
+)
 
 STANDARD_MOTIFS: tuple[tuple[str, str, MotifApplicableA], ...] = (
     (
@@ -91,6 +102,11 @@ def bootstrap_production_admin(
                 )
             )
             motifs_added += 1
+
+    for dept_nom, langs in STANDARD_DEPARTMENTS:
+        dept_found = session.exec(select(Department).where(Department.nom == dept_nom)).first()
+        if dept_found is None:
+            session.add(Department(nom=dept_nom, langues_defaut=langs, criteres_defaut=[]))
 
     session.commit()
     session.refresh(user)

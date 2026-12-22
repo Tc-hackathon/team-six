@@ -28,6 +28,7 @@ from recrutement_api.modules.assistant.context import (
 from recrutement_api.modules.assistant.dispatcher import (
     SqlModelToolsAdapter,
     build_live_subgraph_dispatcher,
+    handle_live_conversational_fallback,
 )
 from recrutement_api.modules.assistant.graphs.router_graph import (
     EtatRouteur,
@@ -183,6 +184,25 @@ def handle_chat(
 
     target_assistant: AssistantCode = result.get("target_assistant", "A0")
     reply_status: AssistantStatus = result.get("reply_status", "OK")
+
+    if reply_status == "CLARIFICATION_REQUIRED":
+        live_fallback = handle_live_conversational_fallback(
+            session,
+            context=context,
+            message=request.message,
+            offre_id=request.offre_id,
+            candidature_id=request.candidature_id,
+        )
+        if live_fallback is not None:
+            result = {
+                **result,
+                "reply_status": live_fallback.get("reply_status", "OK"),
+                "reply_message": live_fallback.get("reply_message", ""),
+                "open_panel": live_fallback.get("open_panel"),
+                "ui_blocks": live_fallback.get("ui_blocks", []),
+            }
+            reply_status = result.get("reply_status", "OK")
+
     record_run_step(
         session,
         run_id=run_id,

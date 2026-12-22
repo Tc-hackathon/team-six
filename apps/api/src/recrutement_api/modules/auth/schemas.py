@@ -133,6 +133,7 @@ class AdminUserCreate(BaseModel):
     prenom: str = Field(min_length=1, max_length=120)
     role: UserRole
     department_id: int | None = Field(default=None, ge=1)
+    department_name: str | None = Field(default=None, min_length=2, max_length=120)
     password: str | None = Field(default=None, min_length=MIN_PASSWORD_LENGTH, max_length=256)
     send_invitation_email: bool = True
 
@@ -175,3 +176,4 @@ class AdminResetPasswordResponse(BaseModel):
 class AdminUserCreatedRead(UserRead):
     email_sent: bool = False
     email_error: str | None = None
+    temporary_password: str | None = None

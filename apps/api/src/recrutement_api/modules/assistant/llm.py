@@ -98,7 +98,7 @@ def get_llm(
     disable_external_tracing()
     active_settings = settings or get_settings()
 
-    if not active_settings.llm_api_key:
+    if not active_settings.llm_api_key or not active_settings.llm_api_key.strip():
         raise LLMConfigurationError(
             "LLM_API_KEY est absente de l'environnement. "
             "Configurez LLM_API_KEY (et LLM_BASE_URL si fournisseur compatible OpenAI) dans .env."
@@ -125,7 +125,7 @@ def get_embeddings(*, settings: Settings | None = None) -> Embeddings:
     if active_settings.llm_embedding_model.strip().lower() in _LOCAL_EMBEDDING_MODELS:
         return LocalHashEmbeddings()
 
-    if not active_settings.llm_api_key:
+    if not active_settings.llm_api_key or not active_settings.llm_api_key.strip():
         raise LLMConfigurationError(
             "LLM_API_KEY est absente de l'environnement pour générer les embeddings."
         )

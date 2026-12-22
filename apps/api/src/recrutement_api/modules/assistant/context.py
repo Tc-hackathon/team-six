@@ -90,32 +90,28 @@ ROLE_ASSISTANTS: dict[InternalRole, frozenset[AssistantCode]] = {
 
 ROLE_CAPABILITIES_HINT: dict[InternalRole, str] = {
     "manager": (
-        "En tant que manager, vous pouvez formuler ou préciser vos demandes (A1), "
-        "interroger vos demandes (A4), donner un avis en présélection et "
-        "consulter la synthèse (A8)."
+        "Vous pouvez formuler ou préciser vos demandes de recrutement, consulter vos dossiers "
+        "et émettre vos avis sur les candidatures et décisions finales."
     ),
     "drh": (
-        "En tant que DRH, vous pouvez consulter les documents (A4), "
-        "suivre demandes, offres, stratégies et consulter la synthèse des évaluations (A8)."
+        "Vous pouvez examiner les demandes, valider les stratégies de diffusion, analyser les "
+        "candidatures et synthèses d'évaluations, et consulter le journal d'audit."
     ),
     "recruteur": (
-        "En tant que recruteur, vous pouvez rédiger une offre (A2), préparer la stratégie canaux "
-        "(A3), interroger les CV de vos offres (A4), lancer la présélection (A5), exécuter des "
-        "actions candidatures après confirmation (A6) et préparer la synthèse (A8)."
+        "Vous pouvez rédiger vos offres, préparer la stratégie de diffusion, analyser les CV "
+        "de vos campagnes, gérer la présélection et préparer la synthèse des entretiens."
     ),
     "evaluateur_interne": (
-        "En tant qu'évaluateur interne, vous pouvez interroger les dossiers à planifier (A4), "
-        "reprogrammer des entretiens après confirmation (A6) et organiser le planning complet (A7)."
+        "Vous pouvez planifier et reprogrammer des entretiens sans conflit, consulter les "
+        "dossiers candidats à évaluer et affecter les évaluateurs compétents."
     ),
     "evaluateur": (
-        "En tant qu'évaluateur opérationnel, vous pouvez préparer vos entretiens assignés (A9), "
-        "interroger uniquement les CV qui vous sont assignés (A4) et déclarer vos "
-        "disponibilités ou un désistement après confirmation (A6)."
+        "Vous pouvez préparer vos entretiens assignés, consulter les CV qui vous sont "
+        "attribués, déclarer vos disponibilités ou signaler un empêchement."
     ),
     "admin": (
-        "En tant qu'administrateur, vous disposez d'un accès complet aux assistants internes "
-        "(demandes A1, offres A2, canaux A3, RAG documentaire A4, actions A6, planning A7, "
-        "synthèse A8 et préparation A9)."
+        "Vous pouvez piloter l'ensemble des recrutements : demandes, offres, candidatures, "
+        "planification d'entretiens, analyse de CV, synthèses et suivi d'audit."
     ),
 }
 

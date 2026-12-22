@@ -6,6 +6,11 @@ if [ "${RUN_MIGRATIONS_ON_START:-false}" = "true" ]; then
   alembic upgrade head
 fi
 
+if [ -n "${ADMIN_EMAIL:-}" ] && [ -n "${ADMIN_PASSWORD:-}" ]; then
+  echo "[doxa-api] Vérification du compte administrateur initial..."
+  python -m recrutement_api.bootstrap_admin || true
+fi
+
 PORT_VALUE="${PORT:-8000}"
 WORKERS_VALUE="${WEB_CONCURRENCY:-2}"
 

@@ -930,14 +930,13 @@ def build_a0_router_graph(
             choices = list(DEFAULT_CLARIFICATION_BY_ROLE[user_ctx.role][:MAX_CLARIFICATION_CHOICES])
 
         reason = (
-            "Votre demande est ambiguë. Précisez votre intention en choisissant l'une "
-            "des deux options ci-dessous :"
+            "Pourriez-vous préciser votre besoin afin que je puisse vous accompagner au mieux ?"
         )
         alert = StatusAlertCardBlock(
             props=StatusAlertCardProps(
                 code="CLARIFICATION_REQUIRED",
                 severity="info",
-                title="Précision nécessaire",
+                title="Précision souhaitée",
                 reason=reason,
                 clarification_choices=choices,
             )
@@ -982,7 +981,7 @@ def build_a0_router_graph(
         spec = INTENT_SPECS[intention]
         target_assistant = state.get("target_assistant", spec.target_assistant)
 
-        if subgraph_dispatcher is not None and target_assistant != "A0":
+        if subgraph_dispatcher is not None:
             dispatched = subgraph_dispatcher(state, config)
             if dispatched is not None:
                 return {
@@ -1007,9 +1006,9 @@ def build_a0_router_graph(
         )
         hint = ROLE_CAPABILITIES_HINT[user_ctx.role]
         reply_message = (
-            f"Demande orientée vers {target_assistant} ({spec.label})."
-            if target_assistant != "A0"
-            else f"Navigation prête pour votre rôle ({user_ctx.role}). {hint}"
+            f"J'ouvre l'espace « {panel_directive.title} » pour vous permettre d'avancer."
+            if panel_directive is not None
+            else f"Je suis prêt à vous accompagner. {hint}"
         )
         return {
             "target_assistant": target_assistant,

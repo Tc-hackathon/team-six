@@ -635,13 +635,19 @@ def create_user_admin(
     if session.exec(select(User).where(User.email == normalized)).first() is not None:
         raise UserConflictError()
 
+    resolved_dept_id = payload.department_id
+    if resolved_dept_id is None and payload.department_name and payload.department_name.strip():
+        from recrutement_api.modules.organisation.service import get_or_create_department_by_name
+
+        resolved_dept_id = get_or_create_department_by_name(session, payload.department_name)
+
     raw_password = payload.password or _generate_temporary_password()
     user = User(
         email=normalized,
         nom=payload.nom.strip(),
         prenom=payload.prenom.strip(),
         role=payload.role.value,
-        department_id=payload.department_id,
+        department_id=resolved_dept_id,
         password_hash=hash_password(raw_password),
         actif=True,
     )
@@ -665,6 +671,7 @@ def create_user_admin(
         **base.model_dump(),
         email_sent=email_sent,
         email_error=email_error,
+        temporary_password=None if email_sent else raw_password,
     )
 
 

@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { type SubmitEvent, useState } from 'react';
+import { type SubmitEvent, useId, useState } from 'react';
 
 import { ApiError } from '@/shared/api/http';
 import { ErrorState, LoadingState } from '@/shared/ui/StateViews';
@@ -28,22 +28,31 @@ const ASSIGNABLE_ROLES: readonly UserRole[] = [
   'admin',
 ];
 
+interface CreatedCredentialsNotice {
+  email: string;
+  password: string;
+  reason: string;
+}
+
 export function AdminUsersPanel() {
   const { user: currentUser } = useAuth();
   const queryClient = useQueryClient();
+  const deptDatalistId = useId();
 
   const [tab, setTab] = useState<'users' | 'organisation'>('users');
-  const [search, setSearch] = useState('');
-  const [roleFilter, setRoleFilter] = useState<UserRole | ''>('');
   const [feedback, setFeedback] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [createdCredentials, setCreatedCredentials] = useState<CreatedCredentialsNotice | null>(
+    null,
+  );
+  const [copiedNotice, setCopiedNotice] = useState(false);
 
   // Formulaire création utilisateur
   const [email, setEmail] = useState('');
   const [prenom, setPrenom] = useState('');
   const [nom, setNom] = useState('');
   const [role, setRole] = useState<UserRole>('recruteur');
-  const [departmentId, setDepartmentId] = useState('');
+  const [departmentInput, setDepartmentInput] = useState('');
   const [password, setPassword] = useState('');
 
   // Formulaire création département & compétence
@@ -53,8 +62,8 @@ export function AdminUsersPanel() {
   const [compCategory, setCompCategory] = useState('Technique');
 
   const usersQuery = useQuery({
-    queryKey: ['admin', 'users', search, roleFilter],
-    queryFn: ({ signal }) => listAdminUsers({ q: search, role: roleFilter }, signal),
+    queryKey: ['admin', 'users'],
+    queryFn: ({ signal }) => listAdminUsers(undefined, signal),
   });
 
   const departmentsQuery = useQuery({
@@ -70,25 +79,38 @@ export function AdminUsersPanel() {
   const createUserMutation = useMutation({
     mutationFn: createAdminUser,
     onSuccess: (created) => {
+      setCopiedNotice(false);
       if (created.email_sent) {
         setFeedback(
-          `Compte créé pour ${created.prenom} ${created.nom} (${created.email}) — mot de passe envoyé par email via Resend.`,
+          `Compte créé pour ${created.prenom} ${created.nom} (${created.email}) — les identifiants ont été envoyés par email.`,
         );
         setErrorMsg(null);
-      } else if (created.email_error) {
-        setFeedback(`Compte créé pour ${created.prenom} ${created.nom} (${created.email}).`);
-        setErrorMsg(`Email non envoyé : ${created.email_error}`);
+        setCreatedCredentials(null);
       } else {
         setFeedback(`Compte créé pour ${created.prenom} ${created.nom} (${created.email}).`);
         setErrorMsg(null);
+        if (created.temporary_password) {
+          setCreatedCredentials({
+            email: created.email,
+            password: created.temporary_password,
+            reason:
+              created.email_error ??
+              'L’envoi automatique d’email n’a pas abouti. Transmettez ces identifiants au collaborateur.',
+          });
+        } else if (created.email_error) {
+          setErrorMsg(created.email_error);
+        }
       }
       setEmail('');
       setPrenom('');
       setNom('');
+      setDepartmentInput('');
       setPassword('');
       void queryClient.invalidateQueries({ queryKey: ['admin', 'users'] });
+      void queryClient.invalidateQueries({ queryKey: ['admin', 'departments'] });
     },
     onError: (err) => {
+      setCreatedCredentials(null);
       setErrorMsg(err instanceof ApiError ? err.detail : 'Impossible de créer le compte.');
     },
   });
@@ -145,16 +167,31 @@ export function AdminUsersPanel() {
     },
   });
 
+  const departments = departmentsQuery.data?.items ?? [];
+  const deptNameById = new Map(departments.map((d) => [d.id, d.nom]));
+  const availableRoles =
+    currentUser?.role === 'admin'
+      ? ASSIGNABLE_ROLES
+      : ASSIGNABLE_ROLES.filter((r) => r !== 'admin');
+
   function handleCreateUser(event: SubmitEvent<HTMLFormElement>) {
     event.preventDefault();
     setErrorMsg(null);
     setFeedback(null);
+    setCreatedCredentials(null);
+
+    const trimmedDept = departmentInput.trim();
+    const matchedDept = trimmedDept
+      ? departments.find((d) => d.nom.toLowerCase() === trimmedDept.toLowerCase())
+      : undefined;
+
     createUserMutation.mutate({
       email,
       nom,
       prenom,
       role,
-      department_id: departmentId ? Number(departmentId) : null,
+      department_id: matchedDept ? matchedDept.id : null,
+      department_name: !matchedDept && trimmedDept ? trimmedDept : null,
       password: password.trim() ? password : undefined,
       send_invitation_email: true,
     });
@@ -181,12 +218,13 @@ export function AdminUsersPanel() {
     });
   }
 
-  const departments = departmentsQuery.data?.items ?? [];
-  const deptNameById = new Map(departments.map((d) => [d.id, d.nom]));
-  const availableRoles =
-    currentUser?.role === 'admin'
-      ? ASSIGNABLE_ROLES
-      : ASSIGNABLE_ROLES.filter((r) => r !== 'admin');
+  function handleCopyCredentials() {
+    if (!createdCredentials) return;
+    const text = `Email : ${createdCredentials.email}\nMot de passe : ${createdCredentials.password}`;
+    void navigator.clipboard.writeText(text).then(() => {
+      setCopiedNotice(true);
+    });
+  }
 
   return (
     <section className="panel-stack" aria-label="Administration des comptes et de l'organisation">
@@ -219,10 +257,54 @@ export function AdminUsersPanel() {
           {feedback}
         </p>
       ) : null}
+
       {errorMsg ? (
         <p role="alert" className="login-form__error" style={{ margin: 0 }}>
           {errorMsg}
         </p>
+      ) : null}
+
+      {createdCredentials ? (
+        <div
+          role="status"
+          className="panel-card"
+          style={{
+            border: '1.5px solid var(--accent)',
+            background: 'var(--bg-subtle)',
+            display: 'flex',
+            flexDirection: 'column',
+            gap: '0.45rem',
+          }}
+        >
+          <strong style={{ fontSize: '0.88rem' }}>
+            Identifiants générés à transmettre au collaborateur
+          </strong>
+          <p style={{ margin: 0, fontSize: '0.8rem', color: 'var(--text-secondary)' }}>
+            {createdCredentials.reason}
+          </p>
+          <div
+            style={{
+              fontFamily: 'monospace',
+              fontSize: '0.86rem',
+              padding: '0.55rem 0.7rem',
+              borderRadius: '6px',
+              background: 'var(--color-bg-surface)',
+              border: '1px solid var(--border-subtle)',
+            }}
+          >
+            <div>Email : {createdCredentials.email}</div>
+            <div>Mot de passe : {createdCredentials.password}</div>
+          </div>
+          <div>
+            <button
+              type="button"
+              className="btn btn--secondary btn--sm"
+              onClick={handleCopyCredentials}
+            >
+              {copiedNotice ? 'Identifiants copiés ✓' : 'Copier les identifiants'}
+            </button>
+          </div>
+        </div>
       ) : null}
 
       {tab === 'users' ? (
@@ -280,21 +362,24 @@ export function AdminUsersPanel() {
                   </option>
                 ))}
               </select>
-              <select
-                className="field__input"
-                aria-label="Département"
-                value={departmentId}
-                onChange={(e) => {
-                  setDepartmentId(e.target.value);
-                }}
-              >
-                <option value="">Aucun département</option>
-                {departments.map((dept) => (
-                  <option key={dept.id} value={String(dept.id)}>
-                    {dept.nom}
-                  </option>
-                ))}
-              </select>
+              <div>
+                <input
+                  type="text"
+                  list={deptDatalistId}
+                  className="field__input"
+                  aria-label="Département"
+                  placeholder="Département (choisir ou saisir)…"
+                  value={departmentInput}
+                  onChange={(e) => {
+                    setDepartmentInput(e.target.value);
+                  }}
+                />
+                <datalist id={deptDatalistId}>
+                  {departments.map((dept) => (
+                    <option key={dept.id} value={dept.nom} />
+                  ))}
+                </datalist>
+              </div>
             </div>
             <input
               type="password"
@@ -318,33 +403,9 @@ export function AdminUsersPanel() {
             className="panel-card"
             style={{ display: 'flex', flexDirection: 'column', gap: '0.65rem' }}
           >
-            <div style={{ display: 'flex', gap: '0.5rem' }}>
-              <input
-                type="search"
-                className="field__input"
-                placeholder="Rechercher par nom ou email…"
-                value={search}
-                onChange={(e) => {
-                  setSearch(e.target.value);
-                }}
-              />
-              <select
-                className="field__input"
-                style={{ maxWidth: '170px' }}
-                aria-label="Filtrer par rôle"
-                value={roleFilter}
-                onChange={(e) => {
-                  setRoleFilter(e.target.value as UserRole | '');
-                }}
-              >
-                <option value="">Tous rôles</option>
-                {(Object.keys(ROLE_LABELS) as UserRole[]).map((r) => (
-                  <option key={r} value={r}>
-                    {ROLE_LABELS[r]}
-                  </option>
-                ))}
-              </select>
-            </div>
+            <h3 className="panel-card__title" style={{ margin: 0 }}>
+              Comptes enregistrés ({usersQuery.data?.total ?? 0})
+            </h3>
 
             {usersQuery.isLoading ? <LoadingState label="Chargement des comptes…" /> : null}
             {usersQuery.isError ? (
