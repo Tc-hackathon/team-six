@@ -22,7 +22,7 @@ from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta
 from typing import Any
 
-from sqlalchemy import func, text
+from sqlalchemy import column, func, table, text
 from sqlalchemy.exc import IntegrityError
 from sqlmodel import Session, col, select
 
@@ -88,6 +88,7 @@ from recrutement_api.modules.entretiens.schemas import (
     EvaluationAssignmentCreate,
     EvaluationAssignmentRead,
     ImpactedEntretienRead,
+    PlanifiableCandidatureRead,
     ProposedSlotCreate,
     ProposedSlotRead,
     ReprogrammerEntretienRequest,
@@ -203,15 +204,44 @@ def _to_assignment_read(
     assignment: EvaluationAssignment,
     *,
     hide_internal_questions: bool = False,
+    evaluator_nom: str | None = None,
+    evaluator_email: str | None = None,
 ) -> EvaluationAssignmentRead:
     return EvaluationAssignmentRead(
         id=_require_id(assignment.id, "evaluation_assignment"),
         entretien_id=assignment.entretien_id,
         evaluator_id=assignment.evaluator_id,
+        evaluator_nom=evaluator_nom,
+        evaluator_email=evaluator_email,
         critere_ids=list(assignment.critere_ids),
         questions_json=[] if hide_internal_questions else list(assignment.questions_json),
         status=EvaluationAssignmentStatus(assignment.status),
     )
+
+
+_USERS_TBL = table(
+    "users",
+    column("id"),
+    column("prenom"),
+    column("nom"),
+    column("email"),
+)
+_CANDIDATURES_TBL = table(
+    "candidatures",
+    column("id"),
+    column("candidat_id"),
+)
+_CANDIDATS_TBL = table(
+    "candidats",
+    column("id"),
+    column("prenom"),
+    column("nom"),
+)
+_OFFRE_VERSIONS_TBL = table(
+    "offre_versions",
+    column("id"),
+    column("intitule"),
+)
 
 
 def _hydrate_entretiens(
@@ -219,8 +249,9 @@ def _hydrate_entretiens(
     entretiens: Sequence[Entretien],
     *,
     hide_internal_questions: bool = False,
+    meta_by_entretien: dict[int, tuple[str | None, str | None]] | None = None,
 ) -> list[EntretienRead]:
-    """Hydrate `proposed_slots` et `evaluation_assignments` en 2 requêtes bornées (zéro N+1)."""
+    """Hydrate créneaux, affectations et noms réels en exactement 2 requêtes SQL (zéro N+1)."""
     if not entretiens:
         return []
 
@@ -239,28 +270,45 @@ def _hydrate_entretiens(
     for slot in slots_rows:
         slots_by_entretien[slot.entretien_id].append(_to_proposed_slot_read(slot))
 
-    assignments_rows = session.exec(
-        select(EvaluationAssignment)
+    assignment_join_rows = session.exec(
+        select(
+            EvaluationAssignment,
+            _USERS_TBL.c.prenom,
+            _USERS_TBL.c.nom,
+            _USERS_TBL.c.email,
+        )
+        .outerjoin(_USERS_TBL, col(EvaluationAssignment.evaluator_id) == _USERS_TBL.c.id)
         .where(col(EvaluationAssignment.entretien_id).in_(entretien_ids))
         .order_by(col(EvaluationAssignment.id).asc())
     ).all()
+
     assignments_by_entretien: dict[int, list[EvaluationAssignmentRead]] = defaultdict(list)
-    for assignment in assignments_rows:
+    for assignment, ev_prenom, ev_nom, ev_email in assignment_join_rows:
+        full_ev = f"{ev_prenom or ''} {ev_nom or ''}".strip() or None
         assignments_by_entretien[assignment.entretien_id].append(
             _to_assignment_read(
                 assignment,
                 hide_internal_questions=hide_internal_questions,
+                evaluator_nom=full_ev,
+                evaluator_email=str(ev_email) if ev_email else None,
             )
         )
 
     results: list[EntretienRead] = []
     for item in entretiens:
         eid = _require_id(item.id, "entretien")
+        cand_nom, offre_titre = (
+            meta_by_entretien.get(eid, (None, None))
+            if meta_by_entretien is not None
+            else (None, None)
+        )
         results.append(
             EntretienRead(
                 id=eid,
                 candidature_id=item.candidature_id,
+                candidat_nom=cand_nom,
                 offre_id=item.offre_id,
+                offre_titre=offre_titre,
                 offre_version_id=item.offre_version_id,
                 type=TypeEntretien(item.type),
                 duree_minutes=item.duree_minutes,
@@ -277,6 +325,52 @@ def _hydrate_entretiens(
                 assignments=assignments_by_entretien.get(eid, []),
             )
         )
+    return results
+
+
+def list_planifiable_candidatures(
+    session: Session,
+    current_user: AuthenticatedUser,
+    *,
+    offre_id: int | None = None,
+) -> list[PlanifiableCandidatureRead]:
+    """Liste les candidatures actives planifiables pour le formulaire de l'évaluateur interne."""
+    if current_user.role not in FULL_INTERVIEW_READ_ROLES:
+        raise EntretienForbiddenError(
+            "Votre rôle ne permet pas d'accéder aux candidatures planifiables.",
+            code="ROLE_FORBIDDEN",
+        )
+    from recrutement_api.modules.candidatures.service import list_offre_candidatures
+    from recrutement_api.modules.offres.service import list_offres
+
+    offres_page = list_offres(session, current_user, limit=50, offset=0)
+    target_offres = (
+        [o for o in offres_page.items if o.id == offre_id]
+        if offre_id is not None
+        else list(offres_page.items)
+    )
+    excluded_statuts = {"ECARTEE", "NON_RETENUE", "RETENUE"}
+    results: list[PlanifiableCandidatureRead] = []
+    for offre in target_offres:
+        try:
+            cands = list_offre_candidatures(session, offre_id=offre.id, page=1, page_size=100)
+        except Exception as exc:
+            _ = exc
+            continue
+        for c in cands.items:
+            if c.statut.value in excluded_statuts:
+                continue
+            full_name = f"{c.candidat.prenom} {c.candidat.nom}".strip() or c.candidat.email
+            results.append(
+                PlanifiableCandidatureRead(
+                    candidature_id=c.id,
+                    offre_id=offre.id,
+                    offre_titre=offre.intitule_courant,
+                    candidat_nom=full_name,
+                    candidat_email=c.candidat.email,
+                    statut=c.statut.value,
+                )
+            )
     return results
 
 
@@ -1130,15 +1224,39 @@ def list_entretiens(
     if total == 0:
         return EntretienListRead(items=[], total=0, limit=bounded_limit, offset=bounded_offset)
 
-    rows = session.exec(
-        select(Entretien)
+    joined_rows = session.exec(
+        select(
+            Entretien,
+            _CANDIDATS_TBL.c.prenom,
+            _CANDIDATS_TBL.c.nom,
+            _OFFRE_VERSIONS_TBL.c.intitule,
+        )
+        .outerjoin(_CANDIDATURES_TBL, col(Entretien.candidature_id) == _CANDIDATURES_TBL.c.id)
+        .outerjoin(_CANDIDATS_TBL, _CANDIDATURES_TBL.c.candidat_id == _CANDIDATS_TBL.c.id)
+        .outerjoin(
+            _OFFRE_VERSIONS_TBL,
+            col(Entretien.offre_version_id) == _OFFRE_VERSIONS_TBL.c.id,
+        )
         .where(*conditions)
         .order_by(col(Entretien.debut).asc(), col(Entretien.id).asc())
         .offset(bounded_offset)
         .limit(bounded_limit)
     ).all()
 
-    items = _hydrate_entretiens(session, rows, hide_internal_questions=hide_questions)
+    rows: list[Entretien] = []
+    meta_by_entretien: dict[int, tuple[str | None, str | None]] = {}
+    for ent, cand_prenom, cand_nom, offre_intitule in joined_rows:
+        rows.append(ent)
+        eid = _require_id(ent.id, "entretien")
+        full_cand = f"{cand_prenom or ''} {cand_nom or ''}".strip() or None
+        meta_by_entretien[eid] = (full_cand, str(offre_intitule) if offre_intitule else None)
+
+    items = _hydrate_entretiens(
+        session,
+        rows,
+        hide_internal_questions=hide_questions,
+        meta_by_entretien=meta_by_entretien,
+    )
     return EntretienListRead(
         items=items,
         total=total,

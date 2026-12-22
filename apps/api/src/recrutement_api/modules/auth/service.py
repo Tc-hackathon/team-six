@@ -40,6 +40,16 @@ from recrutement_api.modules.auth.schemas import (
 
 logger = logging.getLogger(__name__)
 PASSWORD_RESET_EXPIRE_MINUTES = 30
+TRANSVERSE_NO_DEPARTMENT_ROLES: frozenset[UserRole] = frozenset({UserRole.DRH, UserRole.ADMIN})
+ROLE_LABELS_FR: dict[UserRole, str] = {
+    UserRole.MANAGER: "Manager",
+    UserRole.DRH: "DRH",
+    UserRole.RECRUTEUR: "Recruteur",
+    UserRole.EVALUATEUR_INTERNE: "Évaluateur interne",
+    UserRole.EVALUATEUR: "Évaluateur opérationnel",
+    UserRole.CANDIDAT: "Candidat",
+    UserRole.ADMIN: "Administrateur",
+}
 
 
 class AuthError(Exception):
@@ -198,6 +208,24 @@ def list_active_users_by_ids(
     if roles:
         stmt = stmt.where(col(User.role).in_([role.value for role in roles]))
     stmt = stmt.order_by(col(User.nom), col(User.prenom), col(User.id))
+    return [to_user_summary(user) for user in session.exec(stmt).all()]
+
+
+def list_active_users_by_roles(
+    session: Session,
+    roles: Sequence[UserRole],
+) -> list[UserSummary]:
+    """Liste tous les utilisateurs actifs portant l'un des rôles demandés (sans import croisé)."""
+    if not roles:
+        return []
+    stmt = (
+        select(User)
+        .where(
+            col(User.actif).is_(True),
+            col(User.role).in_([role.value for role in roles]),
+        )
+        .order_by(col(User.nom), col(User.prenom), col(User.id))
+    )
     return [to_user_summary(user) for user in session.exec(stmt).all()]
 
 
@@ -379,8 +407,8 @@ def _send_password_reset_email(
     raw_token: str,
     settings: Settings,
     is_invitation: bool = False,
-) -> bool:
-    """Envoie l'email de réinitialisation ou d'activation de compte via le transport SMTP."""
+) -> tuple[bool, str | None, str]:
+    """Envoie l'email de réinitialisation ou d'activation via Resend ou SMTP."""
     from recrutement_api.modules.notifications.transport import get_email_transport
 
     base_url = settings.app_public_base_url.rstrip("/")
@@ -427,14 +455,15 @@ def _send_password_reset_email(
             body_text=body_text,
             body_html=body_html,
         )
-        return True
-    except Exception:
+        return True, None, reset_url
+    except Exception as exc:
         logger.warning(
-            "Échec d'envoi SMTP pour l'email de réinitialisation de %s",
+            "Échec d'envoi pour l'email de réinitialisation de %s : %s",
             recipient_email,
+            exc,
             exc_info=True,
         )
-        return False
+        return False, str(exc), reset_url
 
 
 def _issue_password_reset_token(
@@ -443,7 +472,7 @@ def _issue_password_reset_token(
     user: User,
     settings: Settings,
     is_invitation: bool = False,
-) -> bool:
+) -> tuple[bool, str | None, str]:
     now = utcnow()
     user_id = _require_user_id(user.id)
     raw_token, token_hash = generate_refresh_token()
@@ -635,11 +664,15 @@ def create_user_admin(
     if session.exec(select(User).where(User.email == normalized)).first() is not None:
         raise UserConflictError()
 
-    resolved_dept_id = payload.department_id
-    if resolved_dept_id is None and payload.department_name and payload.department_name.strip():
-        from recrutement_api.modules.organisation.service import get_or_create_department_by_name
+    resolved_dept_id: int | None = None
+    if payload.role not in TRANSVERSE_NO_DEPARTMENT_ROLES:
+        resolved_dept_id = payload.department_id
+        if resolved_dept_id is None and payload.department_name and payload.department_name.strip():
+            from recrutement_api.modules.organisation.service import (
+                get_or_create_department_by_name,
+            )
 
-        resolved_dept_id = get_or_create_department_by_name(session, payload.department_name)
+            resolved_dept_id = get_or_create_department_by_name(session, payload.department_name)
 
     raw_password = payload.password or _generate_temporary_password()
     user = User(
@@ -661,7 +694,7 @@ def create_user_admin(
         email_sent, email_error = _send_welcome_credentials_email(
             recipient_email=user.email,
             prenom=user.prenom,
-            role_label=payload.role.value,
+            role_label=ROLE_LABELS_FR.get(payload.role, payload.role.value),
             temporary_password=raw_password,
             settings=settings,
         )
@@ -703,7 +736,8 @@ def update_user_admin(
         user.prenom = payload.prenom.strip()
     if payload.role is not None:
         user.role = payload.role.value
-    if payload.clear_department:
+    effective_role = UserRole(user.role)
+    if effective_role in TRANSVERSE_NO_DEPARTMENT_ROLES or payload.clear_department:
         user.department_id = None
     elif payload.department_id is not None:
         user.department_id = payload.department_id
@@ -732,7 +766,7 @@ def admin_trigger_password_reset(
         raise AdminForbiddenError(
             "Seul un administrateur peut réinitialiser le mot de passe d'un administrateur."
         )
-    email_sent = _issue_password_reset_token(
+    email_sent, email_error, reset_url = _issue_password_reset_token(
         session,
         user=user,
         settings=settings,
@@ -742,7 +776,12 @@ def admin_trigger_password_reset(
         message=(
             "Un lien de réinitialisation a été envoyé à l'utilisateur."
             if email_sent
-            else "Jeton créé mais l'envoi SMTP a échoué (vérifiez la configuration SMTP)."
+            else (
+                "Lien de réinitialisation généré, mais l'envoi automatique d'email "
+                "n'a pas abouti. Transmettez le lien sécurisé ci-dessous."
+            )
         ),
         email_sent=email_sent,
+        email_error=email_error,
+        reset_url=None if email_sent else reset_url,
     )

@@ -122,6 +122,8 @@ class EvaluationAssignmentRead(BaseModel):
     id: int
     entretien_id: int
     evaluator_id: int
+    evaluator_nom: str | None = None
+    evaluator_email: str | None = None
     critere_ids: list[int]
     questions_json: list[dict[str, Any]]
     status: EvaluationAssignmentStatus
@@ -179,7 +181,9 @@ class EntretienCreate(BaseModel):
 class EntretienRead(BaseModel):
     id: int
     candidature_id: int
+    candidat_nom: str | None = None
     offre_id: int | None
+    offre_titre: str | None = None
     offre_version_id: int
     type: TypeEntretien
     duree_minutes: int
@@ -194,6 +198,15 @@ class EntretienRead(BaseModel):
     created_at: datetime
     proposed_slots: list[ProposedSlotRead]
     assignments: list[EvaluationAssignmentRead]
+
+
+class PlanifiableCandidatureRead(BaseModel):
+    candidature_id: int
+    offre_id: int
+    offre_titre: str
+    candidat_nom: str
+    candidat_email: str
+    statut: str
 
 
 class EntretienWithTokenRead(EntretienRead):

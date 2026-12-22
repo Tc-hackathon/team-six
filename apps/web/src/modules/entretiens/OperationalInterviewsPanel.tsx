@@ -137,12 +137,13 @@ export function OperationalInterviewsPanel({
                   >
                     <div className="drh-list-card__top">
                       <span className="drh-list-card__title">
-                        {ENTRETIEN_TYPE_LABELS[item.type]} · Candidature #{item.candidature_id}
+                        {ENTRETIEN_TYPE_LABELS[item.type]} ·{' '}
+                        {item.candidat_nom ?? `Candidature #${String(item.candidature_id)}`}
                       </span>
                       <StatusBadge status={item.statut} />
                     </div>
                     <div className="drh-list-card__meta">
-                      <span>Entretien #{item.id}</span>
+                      <span>{item.offre_titre ?? `Entretien #${String(item.id)}`}</span>
                       <span>{formatDateTime(item.debut, item.fin)}</span>
                     </div>
                   </button>
@@ -160,7 +161,10 @@ export function OperationalInterviewsPanel({
                 <div>
                   <div className="drh-detail-card__eyebrow">
                     <span>Entretien #{selected.id}</span>
-                    <span>Candidature #{selected.candidature_id}</span>
+                    <span>
+                      {selected.candidat_nom ?? `Candidature #${String(selected.candidature_id)}`}
+                    </span>
+                    {selected.offre_titre ? <span>{selected.offre_titre}</span> : null}
                     {myAssignment ? <StatusBadge status={myAssignment.status} /> : null}
                   </div>
                   <h3 className="drh-detail-card__title">

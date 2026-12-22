@@ -60,6 +60,8 @@ export type AdminUserList = z.infer<typeof adminUserListSchema>;
 export const adminResetPasswordResponseSchema = z.object({
   message: z.string(),
   email_sent: z.boolean(),
+  email_error: z.string().nullable().optional(),
+  reset_url: z.string().nullable().optional(),
 });
 
 export const departmentReadSchema = z.object({

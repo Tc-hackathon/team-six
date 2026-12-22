@@ -9,8 +9,8 @@ import {
 import type { StatusAlertCardProps, StatusAlertCode } from '../../schemas';
 
 const CODE_LABELS: Readonly<Record<StatusAlertCode, string>> = {
-  NOT_FOUND: 'Introuvable',
-  MISSING_PARAMETER: 'Paramètre manquant',
+  NOT_FOUND: 'Information introuvable',
+  MISSING_PARAMETER: 'Information requise',
   FORBIDDEN: 'Accès non autorisé',
   ESCALATED: 'Escalade humaine',
   CLARIFICATION_REQUIRED: 'Précision requise',
@@ -59,7 +59,6 @@ export function StatusAlertCard({ props, onSelectPrompt }: StatusAlertCardViewPr
           <div>
             <p className="ai-card__eyebrow">
               <span>{CODE_LABELS[props.code]}</span>
-              <span>· {props.code}</span>
             </p>
             <h3 className="ai-card__title">{props.title}</h3>
           </div>
@@ -67,16 +66,6 @@ export function StatusAlertCard({ props, onSelectPrompt }: StatusAlertCardViewPr
       </header>
 
       <p className="ai-card__summary">{props.reason}</p>
-
-      {props.missing_parameters.length > 0 ? (
-        <div className="ai-chip-row" aria-label="Paramètres attendus">
-          {props.missing_parameters.map((param) => (
-            <span key={param} className="ai-chip ai-chip--warning">
-              {param}
-            </span>
-          ))}
-        </div>
-      ) : null}
 
       {props.clarification_choices.length > 0 ? (
         <div className="ai-alert__choices" aria-label="Choix proposés">

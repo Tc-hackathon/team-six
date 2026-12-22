@@ -10,6 +10,7 @@ import {
   ManagerDecisionsPanel,
   ManagerDemandeDrawer,
   ManagerDemandesPanel,
+  SuiviDemandesPanel,
 } from '@/modules/demandes';
 import { DocumentViewerDrawer, parseDocumentViewerPayload } from '@/modules/documents';
 import {
@@ -132,6 +133,8 @@ function renderSpecializedPanel(panel: PanelDescriptor) {
     case 'manager-demandes':
     case 'demande-detail':
       return <ManagerDemandesPanel key={panel.id} initialPayload={panel.payload} />;
+    case 'suivi-demandes':
+      return <SuiviDemandesPanel key={panel.id} />;
     case 'manager-nouvelle-demande':
       return <ManagerDemandeDrawer key={panel.id} initialPayload={panel.payload} />;
     case 'manager-decisions':

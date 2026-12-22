@@ -1,4 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { z } from 'zod';
 
 import { apiDelete, apiGet, apiPost } from '@/shared/api/http';
 
@@ -11,7 +12,10 @@ import {
   type EntretienListRead,
   type EntretienRead,
   type EvaluatorListRead,
+  type ModaliteEntretien,
+  type PlanifiableCandidatureRead,
   type StatutEntretien,
+  type TypeEntretien,
   availabilitySlotCreateSchema,
   availabilitySlotListReadSchema,
   availabilitySlotReadSchema,
@@ -20,6 +24,7 @@ import {
   entretienListReadSchema,
   entretienReadSchema,
   evaluatorListReadSchema,
+  planifiableCandidatureSchema,
 } from './schemas';
 
 export interface EntretiensFilters {
@@ -38,11 +43,26 @@ export interface DisponibilitesFilters {
 export interface EvaluatorsDirectoryFilters {
   competenceId?: number | null;
   niveauMin?: number;
+  includeAll?: boolean;
+}
+
+export interface CreateEntretienPayload {
+  candidature_id: number;
+  type: TypeEntretien;
+  modalite: ModaliteEntretien;
+  lieu_ou_lien: string;
+  debut: string;
+  fin: string;
+  duree_minutes: number;
+  consignes_candidat?: string | null;
+  evaluator_ids: number[];
 }
 
 export const entretiensKeys = {
   all: ['entretiens'] as const,
   list: (filters: EntretiensFilters) => ['entretiens', 'list', filters] as const,
+  planifiables: (offreId?: number | null) =>
+    ['entretiens', 'planifiables', offreId ?? null] as const,
   detail: (entretienId: number) => ['entretiens', 'detail', entretienId] as const,
   disponibilites: (filters: DisponibilitesFilters) => ['disponibilites', filters] as const,
   evaluateurs: (filters: EvaluatorsDirectoryFilters) =>
@@ -82,8 +102,42 @@ function buildEvaluateursQuery(filters: EvaluatorsDirectoryFilters): string {
     params.set('competence_id', String(filters.competenceId));
   }
   params.set('niveau_min', String(filters.niveauMin ?? 4));
+  if (filters.includeAll) {
+    params.set('include_all', 'true');
+  }
   params.set('limit', '100');
   return `?${params.toString()}`;
+}
+
+export function fetchPlanifiableCandidatures(
+  offreId?: number | null,
+  signal?: AbortSignal,
+): Promise<PlanifiableCandidatureRead[]> {
+  const qs = offreId ? `?offre_id=${String(offreId)}` : '';
+  return apiGet(`/entretiens/planifiables${qs}`, z.array(planifiableCandidatureSchema), { signal });
+}
+
+export function postCreateEntretien(payload: CreateEntretienPayload): Promise<EntretienRead> {
+  return apiPost(
+    '/entretiens',
+    {
+      candidature_id: payload.candidature_id,
+      type: payload.type,
+      modalite: payload.modalite,
+      lieu_ou_lien: payload.lieu_ou_lien,
+      debut: new Date(payload.debut).toISOString(),
+      fin: new Date(payload.fin).toISOString(),
+      duree_minutes: payload.duree_minutes,
+      consignes_candidat: payload.consignes_candidat ?? null,
+      assignments: payload.evaluator_ids.map((evaluatorId) => ({
+        evaluator_id: evaluatorId,
+        critere_ids: [],
+      })),
+      auto_generate_slots: true,
+      via_ia: false,
+    },
+    entretienReadSchema,
+  );
 }
 
 export function fetchEntretiens(
@@ -163,6 +217,29 @@ export function useEntretiensQuery(filters: EntretiensFilters = {}) {
   });
 }
 
+export function usePlanifiableCandidaturesQuery(
+  offreId?: number | null,
+  options?: { enabled?: boolean },
+) {
+  return useQuery({
+    queryKey: entretiensKeys.planifiables(offreId),
+    queryFn: ({ signal }) => fetchPlanifiableCandidatures(offreId, signal),
+    enabled: options?.enabled ?? true,
+    staleTime: 10_000,
+  });
+}
+
+export function useCreateEntretienMutation() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (payload: CreateEntretienPayload) => postCreateEntretien(payload),
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: ['entretiens'] });
+      void queryClient.invalidateQueries({ queryKey: ['demandes', 'suivi'] });
+    },
+  });
+}
+
 export function useEntretienDetailQuery(entretienId: number | null) {
   return useQuery({
     queryKey: entretiensKeys.detail(entretienId ?? 0),
@@ -216,10 +293,14 @@ export function useDesistementMutation() {
   });
 }
 
-export function useEvaluateursDirectoryQuery(filters: EvaluatorsDirectoryFilters = {}) {
+export function useEvaluateursDirectoryQuery(
+  filters: EvaluatorsDirectoryFilters = {},
+  options?: { enabled?: boolean },
+) {
   return useQuery({
     queryKey: entretiensKeys.evaluateurs(filters),
     queryFn: ({ signal }) => fetchEvaluateursDirectory(filters, signal),
+    enabled: options?.enabled ?? true,
     staleTime: 30_000,
   });
 }

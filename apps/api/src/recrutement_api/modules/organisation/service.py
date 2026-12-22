@@ -14,7 +14,10 @@ from recrutement_api.modules.auth import (
     AuthenticatedUser,
     UserRole,
 )
-from recrutement_api.modules.auth.service import list_active_users_by_ids
+from recrutement_api.modules.auth.service import (
+    list_active_users_by_ids,
+    list_active_users_by_roles,
+)
 from recrutement_api.modules.organisation.models import (
     Competence,
     CriteriaCatalog,
@@ -223,20 +226,34 @@ def list_evaluateurs(
     *,
     competence_id: int | None = None,
     niveau_min: int = ELIGIBLE_EVALUATOR_MIN_LEVEL,
+    include_all: bool = False,
     limit: int = 50,
     offset: int = 0,
 ) -> EvaluatorListRead:
-    """Liste les évaluateurs actifs filtrés par compétence et niveau minimal (sans N+1)."""
-    match_stmt = select(UserCompetence.user_id).where(col(UserCompetence.niveau) >= niveau_min)
-    if competence_id is not None:
-        match_stmt = match_stmt.where(col(UserCompetence.competence_id) == competence_id)
-    candidate_user_ids = sorted(set(session.exec(match_stmt).all()))
+    """Liste les évaluateurs actifs filtrés par compétence et niveau minimal (sans N+1).
 
-    eligible_users = list_active_users_by_ids(
-        session,
-        candidate_user_ids,
-        roles=list(EVALUATOR_ROLES),
-    )
+    Lorsque `include_all=True` (ou `niveau_min == 0` sans `competence_id`), tous les comptes
+    évaluateurs actifs de l'entreprise sont retournés même s'ils n'ont pas encore de
+    compétence rattachée, permettant à l'évaluateur interne de les sélectionner immédiatement.
+    """
+    if (include_all or niveau_min <= 0) and competence_id is None:
+        eligible_users = list_active_users_by_roles(session, list(EVALUATOR_ROLES))
+        effective_comp_level = 1
+    else:
+        effective_level = max(1, niveau_min)
+        match_stmt = select(UserCompetence.user_id).where(
+            col(UserCompetence.niveau) >= effective_level
+        )
+        if competence_id is not None:
+            match_stmt = match_stmt.where(col(UserCompetence.competence_id) == competence_id)
+        candidate_user_ids = sorted(set(session.exec(match_stmt).all()))
+        eligible_users = list_active_users_by_ids(
+            session,
+            candidate_user_ids,
+            roles=list(EVALUATOR_ROLES),
+        )
+        effective_comp_level = effective_level
+
     total = len(eligible_users)
     page_users = eligible_users[offset : offset + limit]
     page_ids = [user.id for user in page_users]
@@ -245,7 +262,7 @@ def list_evaluateurs(
     competences_map = _load_competences_by_user(
         session,
         page_ids,
-        min_level=niveau_min,
+        min_level=effective_comp_level,
         competence_id=competence_id,
     )
 

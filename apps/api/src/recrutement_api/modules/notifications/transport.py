@@ -53,7 +53,12 @@ class ResendEmailTransport:
 
         safe_recipient = sanitize_header(recipient_email, max_length=320)
         safe_subject = sanitize_header(subject, max_length=255)
-        sender = cfg.resend_from_email.strip() or f"{cfg.smtp_from_name} <onboarding@resend.dev>"
+        raw_sender = cfg.resend_from_email.strip()
+        placeholder_domains = ("votre-domaine.com", "example.com", "doxa.local")
+        if not raw_sender or any(dom in raw_sender.lower() for dom in placeholder_domains):
+            sender = f"{cfg.smtp_from_name} <onboarding@resend.dev>"
+        else:
+            sender = raw_sender
 
         response = httpx.post(
             RESEND_API_URL,
@@ -78,11 +83,16 @@ class ResendEmailTransport:
                     detail = payload["message"]
             except ValueError:
                 logger.debug("Réponse d'erreur Resend non JSON (HTTP %s).", response.status_code)
-            if response.status_code == 403 and "only send testing emails" in detail.lower():
+            if response.status_code == 403 and (
+                "only send testing emails" in detail.lower() or "not verified" in detail.lower()
+            ):
                 raise RuntimeError(
-                    "Resend est en mode test (expéditeur onboarding@resend.dev limité à l'adresse "
-                    "propriétaire du compte Resend). Pour envoyer à tout collaborateur, vérifiez "
-                    "votre domaine sur resend.com/domains et configurez RESEND_FROM_EMAIL."
+                    "Resend est en mode sandbox (domaine non vérifié : l'expéditeur "
+                    "onboarding@resend.dev ne peut livrer qu'à l'adresse propriétaire du compte "
+                    "Resend). Pour livrer à tous les collaborateurs, vérifiez un domaine sur "
+                    "resend.com/domains (RESEND_FROM_EMAIL) ou configurez un relais SMTP "
+                    "(ex. Gmail App Password via SMTP_HOST=smtp.gmail.com, SMTP_PORT=587, "
+                    "SMTP_USE_TLS=true, SMTP_USER, SMTP_PASSWORD)."
                 )
             raise RuntimeError(f"Resend HTTP {response.status_code} : {detail}")
 
@@ -194,14 +204,45 @@ class AutoEmailTransport:
         body_html: str,
     ) -> None:
         cfg = get_settings()
-        if cfg.resend_api_key.strip() and cfg.app_env != "test":
-            self._resend.send_email(
+        has_smtp = bool(cfg.smtp_host.strip())
+        has_authenticated_smtp = has_smtp and bool(cfg.smtp_user.strip())
+        has_resend = bool(cfg.resend_api_key.strip()) and cfg.app_env != "test"
+
+        # Si un relais SMTP authentifié (ex. Gmail, Brevo, Office365) est configuré,
+        # il est prioritaire car il délivre vers n'importe quel destinataire sans limite sandbox.
+        if has_authenticated_smtp and cfg.app_env != "test":
+            self._smtp.send_email(
                 recipient_email=recipient_email,
                 subject=subject,
                 body_text=body_text,
                 body_html=body_html,
             )
             return
+
+        if has_resend:
+            try:
+                self._resend.send_email(
+                    recipient_email=recipient_email,
+                    subject=subject,
+                    body_text=body_text,
+                    body_html=body_html,
+                )
+                return
+            except Exception:
+                if has_smtp:
+                    logger.warning(
+                        "Resend indisponible/restreint pour %s — bascule automatique vers SMTP.",
+                        recipient_email,
+                    )
+                    self._smtp.send_email(
+                        recipient_email=recipient_email,
+                        subject=subject,
+                        body_text=body_text,
+                        body_html=body_html,
+                    )
+                    return
+                raise
+
         self._smtp.send_email(
             recipient_email=recipient_email,
             subject=subject,

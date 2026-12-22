@@ -171,6 +171,8 @@ class AdminUserListRead(BaseModel):
 class AdminResetPasswordResponse(BaseModel):
     message: str
     email_sent: bool
+    email_error: str | None = None
+    reset_url: str | None = None
 
 
 class AdminUserCreatedRead(UserRead):

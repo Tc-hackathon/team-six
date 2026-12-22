@@ -21,6 +21,7 @@ export type PanelKind =
   | 'candidat-dossier'
   | 'offre-detail'
   | 'demande-detail'
+  | 'suivi-demandes'
   | 'admin-users'
   | 'account-security'
   | 'analytics-dashboard'

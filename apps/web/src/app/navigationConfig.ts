@@ -1,5 +1,6 @@
 import type { ComponentType } from 'react';
 
+import type { ChatFeatureSuggestion } from '@/modules/assistant';
 import type { UserRole } from '@/modules/auth';
 import type { PanelKind } from '@/shared/panelStore';
 import {
@@ -12,6 +13,7 @@ import {
   FilePlusIcon,
   FileTextIcon,
   ShieldIcon,
+  SparklesIcon,
   TableIcon,
   UserCheckIcon,
   UsersIcon,
@@ -31,6 +33,7 @@ export interface RoleWorkspaceConfig {
   tagline: string;
   composerPlaceholder: string;
   panels: readonly SidebarPanelItem[];
+  chatSuggestions: readonly ChatFeatureSuggestion[];
   samplePrompts: readonly string[];
 }
 
@@ -203,6 +206,16 @@ const PANELS: Readonly<Record<string, SidebarPanelItem>> = {
     icon: TableIcon,
     ownerTag: 'KPI',
   },
+  suiviDemandes: {
+    id: 'suivi-demandes',
+    kind: 'suivi-demandes',
+    label: 'Suivi des demandes',
+    subtitle: 'Avancement sur les 9 étapes selon votre rôle',
+    description:
+      'Suivez en temps réel l’avancement des demandes et recrutements accessibles à votre rôle.',
+    icon: ClipboardCheckIcon,
+    ownerTag: 'SUIVI',
+  },
 };
 
 function requirePanels(...keys: string[]): readonly SidebarPanelItem[] {
@@ -221,17 +234,54 @@ const ROLE_WORKSPACES: Readonly<Record<Exclude<UserRole, 'candidat'>, RoleWorksp
     tagline: 'Exprimez vos besoins, suivez l’avancement et co-validez les décisions.',
     composerPlaceholder:
       'Décrivez un besoin de recrutement ou posez une question sur vos demandes…',
-    panels: requirePanels('managerDemandes', 'managerNouvelleDemande', 'managerDecisions'),
+    panels: requirePanels(
+      'suiviDemandes',
+      'managerDemandes',
+      'managerNouvelleDemande',
+      'managerDecisions',
+    ),
+    chatSuggestions: [
+      {
+        id: 'chat-mgr-besoin',
+        title: 'Structurer un besoin',
+        subtitle: 'Transformer un besoin en critères Indispensables / Formables',
+        prompt:
+          'J’ai besoin de recruter un profil, aide-moi à structurer ma demande et les critères.',
+        icon: SparklesIcon,
+      },
+      {
+        id: 'chat-mgr-suivi',
+        title: 'Suivi de mes demandes',
+        subtitle: 'Afficher l’état d’avancement de mes demandes dans le chat',
+        prompt: 'Fais-moi le point sur le suivi de mes demandes de recrutement.',
+        icon: ClipboardCheckIcon,
+      },
+      {
+        id: 'chat-mgr-precisions',
+        title: 'Précisions DRH en attente',
+        subtitle: 'Lister les demandes qui attendent une réponse de ma part',
+        prompt: 'Quelles demandes attendent une précision de ma part ?',
+        icon: FileTextIcon,
+      },
+      {
+        id: 'chat-mgr-decisions',
+        title: 'Décisions à co-valider',
+        subtitle: 'Résumer les dossiers prêts pour mon avis final',
+        prompt: 'Résume les décisions finales à co-valider.',
+        icon: CheckSquareIcon,
+      },
+    ],
     samplePrompts: [
-      'J’ai besoin d’un développeur polyvalent',
+      'J’ai besoin de recruter un profil, aide-moi à structurer ma demande et les critères.',
+      'Fais-moi le point sur le suivi de mes demandes de recrutement.',
       'Quelles demandes attendent une précision de ma part ?',
-      'Résumer les décisions finales à co-valider',
     ],
   },
   drh: {
     tagline: 'Examinez les besoins, validez les stratégies et garantissez la traçabilité.',
     composerPlaceholder: 'Interrogez l’état des demandes, des stratégies ou du journal d’audit…',
     panels: requirePanels(
+      'suiviDemandes',
       'drhDemandes',
       'drhStrategies',
       'drhDecisions',
@@ -239,52 +289,174 @@ const ROLE_WORKSPACES: Readonly<Record<Exclude<UserRole, 'candidat'>, RoleWorksp
       'analyticsDashboard',
       'adminUsers',
     ),
+    chatSuggestions: [
+      {
+        id: 'chat-drh-demandes',
+        title: 'Demandes à examiner',
+        subtitle: 'Afficher les demandes en attente de validation DRH',
+        prompt: 'Liste les demandes de recrutement en attente d’examen DRH.',
+        icon: ClipboardCheckIcon,
+      },
+      {
+        id: 'chat-drh-divergences',
+        title: 'Analyser les divergences',
+        subtitle: 'Synthétiser les écarts entre évaluateurs avant arbitrage',
+        prompt: 'Résume les divergences entre évaluateurs sur les dossiers actifs.',
+        icon: SparklesIcon,
+      },
+      {
+        id: 'chat-drh-suivi',
+        title: 'Suivi global des campagnes',
+        subtitle: 'Obtenir un point consolidé sur toutes les demandes en cours',
+        prompt: 'Fais-moi un point global sur le suivi de toutes les demandes en cours.',
+        icon: FileTextIcon,
+      },
+      {
+        id: 'chat-drh-audit',
+        title: 'Synthèse de l’audit',
+        subtitle: 'Consulter les dernières décisions tracées sur la plateforme',
+        prompt: 'Fais un récapitulatif des dernières décisions enregistrées dans l’audit.',
+        icon: ShieldIcon,
+      },
+    ],
     samplePrompts: [
-      'Résumer les divergences entre évaluateurs sur les dossiers actifs',
-      'Lister les demandes en attente d’examen DRH',
-      'Ouvrir le journal d’audit complet',
+      'Liste les demandes de recrutement en attente d’examen DRH.',
+      'Résume les divergences entre évaluateurs sur les dossiers actifs.',
+      'Fais-moi un point global sur le suivi de toutes les demandes en cours.',
     ],
   },
   recruteur: {
     tagline: 'Pilotez vos offres, vos candidatures et votre assistant RAG documentaire.',
     composerPlaceholder: 'Interrogez les CV de vos offres ou demandez une action de présélection…',
     panels: requirePanels(
+      'suiviDemandes',
       'recruteurOffres',
       'recruteurCandidatures',
       'recruteurSynthese',
       'analyticsDashboard',
     ),
+    chatSuggestions: [
+      {
+        id: 'chat-rec-rag',
+        title: 'Rechercher dans les CV',
+        subtitle: 'Filtrer les profils avec preuves et citations exactes',
+        prompt: 'Quels candidats maîtrisent les compétences clés sur mes offres actives ?',
+        icon: SparklesIcon,
+      },
+      {
+        id: 'chat-rec-canaux',
+        title: 'Stratégie de canaux',
+        subtitle: 'Obtenir une recommandation canaux et cabinet spécialisé',
+        prompt: 'Propose une stratégie de canaux de diffusion adaptée à mon offre active.',
+        icon: CompassIcon,
+      },
+      {
+        id: 'chat-rec-synthese',
+        title: 'Synthèse des évaluations',
+        subtitle: 'Comparer les candidatures évaluées selon les critères',
+        prompt: 'Prépare la synthèse comparative des candidatures évaluées.',
+        icon: TableIcon,
+      },
+      {
+        id: 'chat-rec-offres',
+        title: 'Point sur mes offres',
+        subtitle: 'Afficher mes offres actives et leur avancement dans le chat',
+        prompt: 'Fais-moi le point sur le suivi de mes offres et candidatures en cours.',
+        icon: BriefcaseIcon,
+      },
+    ],
     samplePrompts: [
-      'Quels candidats maîtrisent Power BI en contexte bancaire ?',
-      'Proposer une stratégie de canaux pour cette offre',
-      'Préparer la synthèse comparative des candidatures',
+      'Quels candidats maîtrisent les compétences clés sur mes offres actives ?',
+      'Propose une stratégie de canaux de diffusion adaptée à mon offre active.',
+      'Prépare la synthèse comparative des candidatures évaluées.',
     ],
   },
   evaluateur_interne: {
     tagline: 'Orchestrez les entretiens sans conflit et affectez les bons évaluateurs.',
     composerPlaceholder: 'Demandez un planning d’entretiens ou signalez un désistement…',
-    panels: requirePanels('evalInternePlanning', 'evalInterneAffectations'),
+    panels: requirePanels('suiviDemandes', 'evalInternePlanning', 'evalInterneAffectations'),
+    chatSuggestions: [
+      {
+        id: 'chat-evi-planning',
+        title: 'Afficher mon planning',
+        subtitle: 'Consulter les entretiens planifiés et créneaux directement ici',
+        prompt: 'Quel est le planning actuel des entretiens et les créneaux à traiter ?',
+        icon: CalendarIcon,
+      },
+      {
+        id: 'chat-evi-organiser',
+        title: 'Organiser sans conflit',
+        subtitle: 'Proposer créneaux et affectations d’évaluateurs opérationnels',
+        prompt: 'Aide-moi à organiser les entretiens des candidats présélectionnés sans conflit.',
+        icon: SparklesIcon,
+      },
+      {
+        id: 'chat-evi-replan',
+        title: 'Gérer reports & conflits',
+        subtitle: 'Identifier les entretiens à reprogrammer après désistement',
+        prompt: 'Quels entretiens sont en attente de reprogrammation ou en conflit ?',
+        icon: ClockIcon,
+      },
+      {
+        id: 'chat-evi-suivi',
+        title: 'Suivi phase d’évaluation',
+        subtitle: 'Voir l’avancement des postes ouverts aux entretiens',
+        prompt: 'Fais-moi le suivi des demandes arrivées en phase d’évaluation.',
+        icon: UserCheckIcon,
+      },
+    ],
     samplePrompts: [
-      'Organiser les entretiens pour l’offre Data Analyst',
-      'Replanifier les entretiens en conflit cette semaine',
-      'Vérifier les évaluateurs compétents (niveau ≥ 4)',
+      'Quel est le planning actuel des entretiens et les créneaux à traiter ?',
+      'Aide-moi à organiser les entretiens des candidats présélectionnés sans conflit.',
+      'Quels entretiens sont en attente de reprogrammation ou en conflit ?',
     ],
   },
   evaluateur: {
     tagline: 'Préparez vos entretiens assignés, déclarez vos créneaux et soumettez vos grilles.',
     composerPlaceholder: 'Préparez un entretien assigné ou consultez vos grilles à soumettre…',
-    panels: requirePanels('evalOpeEntretiens', 'evalOpeDisponibilites'),
+    panels: requirePanels('suiviDemandes', 'evalOpeEntretiens', 'evalOpeDisponibilites'),
+    chatSuggestions: [
+      {
+        id: 'chat-evo-entretiens',
+        title: 'Mes entretiens assignés',
+        subtitle: 'Afficher la liste et les horaires de mes entretiens dans le chat',
+        prompt: 'Quel est le planning de mes entretiens assignés ?',
+        icon: CalendarIcon,
+      },
+      {
+        id: 'chat-evo-questions',
+        title: 'Préparer mes questions',
+        subtitle: 'Générer des questions ciblées à partir du CV du candidat assigné',
+        prompt: 'Prépare des questions d’entretien ciblées pour mon prochain candidat assigné.',
+        icon: SparklesIcon,
+      },
+      {
+        id: 'chat-evo-grille',
+        title: 'Aide à la grille',
+        subtitle: 'Structurer mes notes brutes dans le brouillon d’évaluation',
+        prompt: 'Aide-moi à structurer mes notes dans le brouillon de ma grille d’évaluation.',
+        icon: ClipboardCheckIcon,
+      },
+      {
+        id: 'chat-evo-indispo',
+        title: 'Signaler un empêchement',
+        subtitle: 'Déclarer une indisponibilité pour déclencher une replanification',
+        prompt: 'Je dois déclarer une indisponibilité sur un créneau d’entretien.',
+        icon: ClockIcon,
+      },
+    ],
     samplePrompts: [
-      'Je me désiste mardi après-midi pour cause d’imprévu',
-      'Préparer les questions ciblées de mon prochain entretien',
-      'Interroger le CV du candidat assigné',
+      'Quel est le planning de mes entretiens assignés ?',
+      'Prépare des questions d’entretien ciblées pour mon prochain candidat assigné.',
+      'Je dois déclarer une indisponibilité sur un créneau d’entretien.',
     ],
   },
   admin: {
     tagline: 'Administration complète des comptes, de l’organisation et des recrutements.',
-    composerPlaceholder: 'Posez une question ou ouvrez un espace d’administration…',
+    composerPlaceholder: 'Posez une question ou demandez une synthèse dans le chat…',
     panels: requirePanels(
       'adminUsers',
+      'suiviDemandes',
       'analyticsDashboard',
       'drhDemandes',
       'recruteurOffres',
@@ -292,10 +464,40 @@ const ROLE_WORKSPACES: Readonly<Record<Exclude<UserRole, 'candidat'>, RoleWorksp
       'drhDecisions',
       'drhAudit',
     ),
+    chatSuggestions: [
+      {
+        id: 'chat-adm-etat',
+        title: 'État global Doxa',
+        subtitle: 'Synthèse des demandes, offres et entretiens enregistrés',
+        prompt: 'Fais-moi un résumé de l’état actuel des demandes, offres et entretiens.',
+        icon: SparklesIcon,
+      },
+      {
+        id: 'chat-adm-suivi',
+        title: 'Suivi de toutes les demandes',
+        subtitle: 'Afficher l’avancement complet des recrutements dans le chat',
+        prompt: 'Affiche le suivi de toutes les demandes de recrutement en cours.',
+        icon: ClipboardCheckIcon,
+      },
+      {
+        id: 'chat-adm-planning',
+        title: 'Planning global des entretiens',
+        subtitle: 'Consulter les entretiens planifiés sur la plateforme',
+        prompt: 'Quel est le planning global des entretiens enregistrés ?',
+        icon: CalendarIcon,
+      },
+      {
+        id: 'chat-adm-decisions',
+        title: 'Décisions en attente',
+        subtitle: 'Identifier les dossiers en attente de validation ou clôture',
+        prompt: 'Résume les dossiers en attente de décision finale.',
+        icon: CheckSquareIcon,
+      },
+    ],
     samplePrompts: [
-      'Ouvrir le journal d’audit global',
-      'Consulter les offres en cours',
-      'Vérifier les décisions en attente',
+      'Fais-moi un résumé de l’état actuel des demandes, offres et entretiens.',
+      'Affiche le suivi de toutes les demandes de recrutement en cours.',
+      'Quel est le planning global des entretiens enregistrés ?',
     ],
   },
 };

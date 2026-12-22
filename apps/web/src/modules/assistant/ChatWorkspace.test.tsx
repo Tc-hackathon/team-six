@@ -140,12 +140,16 @@ describe('ChatWorkspace (FE-08)', () => {
     expect(
       await screen.findByText(/1 candidat correspond aux critères Power BI banque/i),
     ).toBeInTheDocument();
+    // La trace technique d'exécution ne doit jamais être exposée dans le fil de chat
+    expect(screen.queryByRole('button', { name: /Étapes exécutées/i })).not.toBeInTheDocument();
 
     expect(capturedRequests[0]?.url).toBe('/api/assistant/chat');
     expect(capturedRequests[0]?.body).toMatchObject({
       offre_id: 14,
       message: 'Quels candidats maîtrisent Power BI en contexte bancaire ?',
     });
+    // Les raccourcis de fenêtres de la sidebar ne doivent pas être dupliqués dans l'accueil du chat
+    expect(screen.queryByRole('button', { name: /Mes offres/i })).not.toBeInTheDocument();
 
     // Test feedback négatif avec correction
     fireEvent.click(screen.getByRole('button', { name: 'Réponse à améliorer' }));

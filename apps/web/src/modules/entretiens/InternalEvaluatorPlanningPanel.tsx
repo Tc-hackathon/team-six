@@ -1,18 +1,32 @@
-import { useMemo, useState } from 'react';
+import { type SubmitEvent, useMemo, useState } from 'react';
 
 import { ApiError } from '@/shared/api/http';
 import { prefillChatPrompt } from '@/shared/panelStore';
-import { AlertTriangleIcon, CalendarIcon, ClockIcon, MessageIcon } from '@/shared/ui/Icons';
+import {
+  AlertTriangleIcon,
+  CalendarIcon,
+  ClockIcon,
+  MessageIcon,
+  PlusIcon,
+} from '@/shared/ui/Icons';
 import { EmptyState, ErrorState, LoadingState } from '@/shared/ui/StateViews';
 import { StatusBadge } from '@/shared/ui/StatusBadge';
 
-import { useDisponibilitesQuery, useEntretiensQuery } from './api';
+import {
+  useCreateEntretienMutation,
+  useDisponibilitesQuery,
+  useEntretiensQuery,
+  useEvaluateursDirectoryQuery,
+  usePlanifiableCandidaturesQuery,
+} from './api';
 import {
   type AvailabilitySlotRead,
   ENTRETIEN_MODALITE_LABELS,
   ENTRETIEN_TYPE_LABELS,
   type EntretienRead,
+  type ModaliteEntretien,
   type StatutEntretien,
+  type TypeEntretien,
 } from './schemas';
 
 function formatSlotRange(debutIso: string, finIso: string): string {
@@ -83,6 +97,15 @@ export function InternalEvaluatorPlanningPanel({
 }: InternalEvaluatorPlanningPanelProps) {
   const [statutFilter, setStatutFilter] = useState<StatutEntretien | ''>('');
   const [chatNotice, setChatNotice] = useState<string | null>(null);
+  const [showCreateForm, setShowCreateForm] = useState(false);
+  const [selectedCandidatureId, setSelectedCandidatureId] = useState('');
+  const [selectedEvaluatorIds, setSelectedEvaluatorIds] = useState<number[]>([]);
+  const [interviewType, setInterviewType] = useState<TypeEntretien>('technique');
+  const [modalite, setModalite] = useState<ModaliteEntretien>('visio');
+  const [lieuOuLien, setLieuOuLien] = useState('Visioconférence Doxa');
+  const [debutInput, setDebutInput] = useState('');
+  const [dureeMinutes, setDureeMinutes] = useState(60);
+  const [formError, setFormError] = useState<string | null>(null);
 
   const entretiensQuery = useEntretiensQuery({
     offreId: initialOffreId,
@@ -90,6 +113,72 @@ export function InternalEvaluatorPlanningPanel({
     limit: 50,
   });
   const unavailQuery = useDisponibilitesQuery({ disponible: false, limit: 100 });
+  const planifiablesQuery = usePlanifiableCandidaturesQuery(initialOffreId, {
+    enabled: showCreateForm,
+  });
+  const evaluatorsQuery = useEvaluateursDirectoryQuery(
+    {
+      niveauMin: 0,
+      includeAll: true,
+    },
+    { enabled: showCreateForm },
+  );
+  const createEntretienMutation = useCreateEntretienMutation();
+
+  function toggleEvaluator(evId: number) {
+    setSelectedEvaluatorIds((prev) =>
+      prev.includes(evId) ? prev.filter((id) => id !== evId) : [...prev, evId],
+    );
+  }
+
+  function handleCreateSubmit(event: SubmitEvent<HTMLFormElement>) {
+    event.preventDefault();
+    setFormError(null);
+    const cid = Number(selectedCandidatureId);
+    if (!Number.isInteger(cid) || cid <= 0) {
+      setFormError('Sélectionnez un candidat à convoquer.');
+      return;
+    }
+    if (selectedEvaluatorIds.length === 0) {
+      setFormError('Sélectionnez au moins un évaluateur opérationnel.');
+      return;
+    }
+    const start = new Date(debutInput);
+    if (!debutInput || Number.isNaN(start.getTime())) {
+      setFormError('Indiquez une date et une heure de début valides.');
+      return;
+    }
+    const end = new Date(start.getTime() + dureeMinutes * 60_000);
+
+    createEntretienMutation.mutate(
+      {
+        candidature_id: cid,
+        type: interviewType,
+        modalite,
+        lieu_ou_lien: lieuOuLien.trim() || 'Visioconférence Doxa',
+        debut: start.toISOString(),
+        fin: end.toISOString(),
+        duree_minutes: dureeMinutes,
+        evaluator_ids: selectedEvaluatorIds,
+      },
+      {
+        onSuccess: (created) => {
+          setShowCreateForm(false);
+          setSelectedCandidatureId('');
+          setSelectedEvaluatorIds([]);
+          setDebutInput('');
+          setChatNotice(
+            `Entretien #${String(created.id)} planifié et transmis immédiatement aux évaluateurs affectés (« Mes entretiens »).`,
+          );
+        },
+        onError: (err) => {
+          setFormError(
+            err instanceof ApiError ? err.detail : 'Impossible de planifier cet entretien.',
+          );
+        },
+      },
+    );
+  }
 
   const items = useMemo(() => entretiensQuery.data?.items ?? [], [entretiensQuery.data]);
   const unavailabilities = useMemo(() => unavailQuery.data?.items ?? [], [unavailQuery.data]);
@@ -160,7 +249,175 @@ export function InternalEvaluatorPlanningPanel({
             <option value="ANNULE">Annulé</option>
           </select>
         </div>
+
+        <div>
+          <button
+            type="button"
+            className="btn btn--primary btn--sm"
+            onClick={() => {
+              setShowCreateForm((prev) => !prev);
+              setFormError(null);
+            }}
+          >
+            <PlusIcon size={14} />
+            <span>{showCreateForm ? 'Fermer le formulaire' : 'Planifier un entretien'}</span>
+          </button>
+        </div>
       </div>
+
+      {showCreateForm ? (
+        <form
+          className="panel-card"
+          style={{ display: 'flex', flexDirection: 'column', gap: '0.6rem' }}
+          onSubmit={handleCreateSubmit}
+        >
+          <h3 className="panel-card__title" style={{ margin: 0 }}>
+            Planifier un entretien & affecter des évaluateurs
+          </h3>
+
+          {formError ? (
+            <p role="alert" className="login-form__error" style={{ margin: 0 }}>
+              {formError}
+            </p>
+          ) : null}
+
+          <label className="drh-filter-field">
+            <span>Candidat à évaluer</span>
+            <select
+              className="drh-select"
+              value={selectedCandidatureId}
+              onChange={(e) => {
+                setSelectedCandidatureId(e.target.value);
+              }}
+              required
+            >
+              <option value="">
+                {planifiablesQuery.isPending
+                  ? 'Chargement des candidatures…'
+                  : (planifiablesQuery.data?.length ?? 0) === 0
+                    ? 'Aucune candidature active disponible'
+                    : 'Choisir un candidat…'}
+              </option>
+              {(planifiablesQuery.data ?? []).map((cand) => (
+                <option key={cand.candidature_id} value={String(cand.candidature_id)}>
+                  {cand.candidat_nom} — {cand.offre_titre} ({cand.statut})
+                </option>
+              ))}
+            </select>
+          </label>
+
+          <div className="drh-filter-field">
+            <span>Évaluateurs opérationnels à affecter</span>
+            {(evaluatorsQuery.data?.items.length ?? 0) === 0 ? (
+              <p className="drh-muted" style={{ margin: 0 }}>
+                Aucun compte évaluateur actif trouvé. Demandez à la DRH ou à l’Administrateur de
+                créer un compte Évaluateur opérationnel.
+              </p>
+            ) : (
+              <div style={{ display: 'flex', flexDirection: 'column', gap: '0.35rem' }}>
+                {(evaluatorsQuery.data?.items ?? []).map((ev) => (
+                  <label key={ev.id} className="drh-checkbox-row">
+                    <input
+                      type="checkbox"
+                      checked={selectedEvaluatorIds.includes(ev.id)}
+                      onChange={() => {
+                        toggleEvaluator(ev.id);
+                      }}
+                    />
+                    <span>
+                      {ev.prenom} {ev.nom} ({ev.email})
+                    </span>
+                  </label>
+                ))}
+              </div>
+            )}
+          </div>
+
+          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.5rem' }}>
+            <label className="drh-filter-field">
+              <span>Type d’entretien</span>
+              <select
+                className="drh-select"
+                value={interviewType}
+                onChange={(e) => {
+                  setInterviewType(e.target.value as TypeEntretien);
+                }}
+              >
+                <option value="technique">Technique</option>
+                <option value="rh">Entretien RH</option>
+                <option value="manager">Manager</option>
+                <option value="test">Test pratique</option>
+                <option value="mise_en_situation">Mise en situation</option>
+              </select>
+            </label>
+            <label className="drh-filter-field">
+              <span>Modalité</span>
+              <select
+                className="drh-select"
+                value={modalite}
+                onChange={(e) => {
+                  setModalite(e.target.value as ModaliteEntretien);
+                }}
+              >
+                <option value="visio">Visioconférence</option>
+                <option value="presentiel">Présentiel</option>
+              </select>
+            </label>
+          </div>
+
+          <div style={{ display: 'grid', gridTemplateColumns: '1fr 110px', gap: '0.5rem' }}>
+            <label className="drh-filter-field">
+              <span>Date et heure de début</span>
+              <input
+                type="datetime-local"
+                className="drh-input"
+                value={debutInput}
+                onChange={(e) => {
+                  setDebutInput(e.target.value);
+                }}
+                required
+              />
+            </label>
+            <label className="drh-filter-field">
+              <span>Durée (min)</span>
+              <input
+                type="number"
+                min={15}
+                max={240}
+                step={15}
+                className="drh-input"
+                value={String(dureeMinutes)}
+                onChange={(e) => {
+                  setDureeMinutes(Number(e.target.value) || 60);
+                }}
+              />
+            </label>
+          </div>
+
+          <label className="drh-filter-field">
+            <span>Lieu ou lien visio</span>
+            <input
+              type="text"
+              className="drh-input"
+              value={lieuOuLien}
+              onChange={(e) => {
+                setLieuOuLien(e.target.value);
+              }}
+              required
+            />
+          </label>
+
+          <button
+            type="submit"
+            className="btn btn--primary btn--sm"
+            disabled={createEntretienMutation.isPending}
+          >
+            {createEntretienMutation.isPending
+              ? 'Enregistrement…'
+              : 'Confirmer la planification et affecter'}
+          </button>
+        </form>
+      ) : null}
 
       {chatNotice ? (
         <div className="drh-banner drh-banner--success" role="status">
@@ -213,12 +470,30 @@ export function InternalEvaluatorPlanningPanel({
                   <div>
                     <div className="drh-detail-card__eyebrow">
                       <span>Entretien #{item.id}</span>
-                      <span>Candidature #{item.candidature_id}</span>
-                      {item.offre_id ? <span>Offre #{item.offre_id}</span> : null}
+                      <span>
+                        {item.candidat_nom ?? `Candidature #${String(item.candidature_id)}`}
+                      </span>
+                      {item.offre_titre ? (
+                        <span>{item.offre_titre}</span>
+                      ) : item.offre_id ? (
+                        <span>Offre #{item.offre_id}</span>
+                      ) : null}
                     </div>
                     <strong className="drh-list-card__title">
                       {ENTRETIEN_TYPE_LABELS[item.type]} · {formatSlotRange(item.debut, item.fin)}
                     </strong>
+                    {item.assignments.length > 0 ? (
+                      <p
+                        className="drh-muted"
+                        style={{ margin: '0.2rem 0 0', fontSize: '0.78rem' }}
+                      >
+                        Évaluateur(s) :{' '}
+                        {item.assignments
+                          .filter((a) => a.status !== 'REVOQUEE')
+                          .map((a) => a.evaluator_nom ?? `Évaluateur #${String(a.evaluator_id)}`)
+                          .join(', ') || 'Aucun'}
+                      </p>
+                    ) : null}
                   </div>
                   <StatusBadge status={item.statut} />
                 </div>
