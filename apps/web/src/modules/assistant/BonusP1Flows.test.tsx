@@ -10,6 +10,7 @@ import { resetPanel } from '@/shared/panelStore';
 
 import { A1GrillMeCard } from './cards/A1GrillMeCard';
 import { A8SynthesisCard } from './cards/A8SynthesisCard';
+import { GrillMeChatStudio } from './GrillMeChatStudio';
 
 function stubApiForRole(role: UserRole, prenom: string) {
   vi.stubGlobal(
@@ -225,5 +226,68 @@ describe('Bonus P1 Flows (FE-09)', () => {
       await screen.findByText(/Synthèse factuelle A8 · Points à vérifier \(0 recommandation\)/i),
     ).toBeInTheDocument();
     expect(await screen.findByText('Data Analyst Senior')).toBeInTheDocument();
+  });
+
+  it('Skill Grill-me inline — affiche jauge, challenges, réponses 1-clic et bascule inline vers le formulaire', async () => {
+    stubApiForRole('manager', 'Nassim');
+    const onSelectPrompt = vi.fn();
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+
+    render(
+      <QueryClientProvider client={client}>
+        <AuthProvider>
+          <MemoryRouter>
+            <GrillMeChatStudio
+              onSelectPrompt={onSelectPrompt}
+              directive={{
+                panel_id: 'demande_form',
+                title: 'Grill-me · Développeur polyvalent',
+                params: {
+                  intitule: 'Développeur polyvalent',
+                  cause: null,
+                  nb_postes: null,
+                  lieux: [],
+                  missions: ['Concevoir les API FastAPI'],
+                  criteres_indispensables: ['Expérience minimale de 5 ans', 'Outil interne Doxa'],
+                  criteres_importants: [],
+                  criteres_formables: ['Docker'],
+                  langues: ['Français'],
+                  auto_submit: false,
+                  grill_mode: true,
+                  grill_turn: 1,
+                  grill_completion_pct: 50,
+                  grill_ready: false,
+                  grill_missing: ['cause', 'nb_postes', 'postes_par_lieu'],
+                  grill_alertes: [
+                    'Critère « Outil interne Doxa » est spécifique à Doxa : proposez-le en FORMABLE.',
+                  ],
+                  grill_questions: [
+                    'Quelle est la cause du recrutement (Création, Remplacement ou Surcroît) ?',
+                  ],
+                  grill_quick_choices: [
+                    "Reclasser l'outil interne en FORMABLE",
+                    'Cause : Création de poste',
+                  ],
+                  department_name: 'Direction SI & Data',
+                },
+              }}
+            />
+          </MemoryRouter>
+        </AuthProvider>
+      </QueryClientProvider>,
+    );
+
+    expect(screen.getByText(/Skill Grill-me · Tour 1/i)).toBeInTheDocument();
+    expect(screen.getByText(/Points challengés avant validation DRH/i)).toBeInTheDocument();
+
+    // Clic sur une réponse rapide -> renvoie directement le prompt au chat
+    fireEvent.click(screen.getByRole('button', { name: /Reclasser l'outil interne en FORMABLE/i }));
+    expect(onSelectPrompt).toHaveBeenCalledWith("Reclasser l'outil interne en FORMABLE");
+
+    // Bascule inline vers le formulaire pré-rempli sans quitter le chat
+    fireEvent.click(
+      screen.getByRole('button', { name: /Finaliser dans le formulaire & soumettre/i }),
+    );
+    expect(await screen.findByDisplayValue('Développeur polyvalent')).toBeInTheDocument();
   });
 });

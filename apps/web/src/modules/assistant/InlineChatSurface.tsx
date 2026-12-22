@@ -7,7 +7,6 @@ import { DrhDecisionsPanel } from '@/modules/decisions';
 import {
   DrhReviewPanel,
   ManagerDecisionsPanel,
-  ManagerDemandeDrawer,
   ManagerDemandesPanel,
   SuiviDemandesPanel,
 } from '@/modules/demandes';
@@ -17,6 +16,7 @@ import { EvaluationGridDrawer } from '@/modules/evaluations';
 import { DrhStrategyReviewPanel, RecruiterOffersPanel } from '@/modules/offres';
 import { SparklesIcon } from '@/shared/ui/Icons';
 
+import { GrillMeChatStudio } from './GrillMeChatStudio';
 import type { OpenPanelDirective, OpenPanelId } from './schemas';
 
 function readPositiveInt(
@@ -57,6 +57,7 @@ export interface InlineChatSurfaceProps {
   directive: OpenPanelDirective;
   userRole: UserRole;
   summaryText?: string;
+  onSelectPrompt?: (prompt: string) => void;
 }
 
 /**
@@ -64,7 +65,12 @@ export interface InlineChatSurfaceProps {
  * monte les vrais formulaires et vues métier interactives à l'intérieur du message
  * (état local conservé, zéro pop-up, zéro bouton renvoyant vers la sidebar).
  */
-export function InlineChatSurface({ directive, userRole, summaryText }: InlineChatSurfaceProps) {
+export function InlineChatSurface({
+  directive,
+  userRole,
+  summaryText,
+  onSelectPrompt,
+}: InlineChatSurfaceProps) {
   const [isExpanded, setIsExpanded] = useState(true);
   const params = directive.params as Readonly<Record<string, unknown>>;
   const offreId = readPositiveInt(params, ['offre_id', 'offreId']);
@@ -77,15 +83,7 @@ export function InlineChatSurface({ directive, userRole, summaryText }: InlineCh
   switch (directive.panel_id) {
     case 'demande_form':
       if (userRole === 'manager' || userRole === 'admin') {
-        widget = (
-          <ManagerDemandeDrawer
-            initialPayload={{
-              ...params,
-              auto_submit: false,
-              source: 'A1',
-            }}
-          />
-        );
+        widget = <GrillMeChatStudio directive={directive} onSelectPrompt={onSelectPrompt} />;
       }
       break;
 

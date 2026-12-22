@@ -464,11 +464,19 @@ export function ChatWorkspace({
           ) : (
             <div className="chat-messages" role="log" aria-live="polite">
               {activeThread.messages.map((message) => {
+                const hasGrillMeStudio =
+                  message.openPanel?.panel_id === 'demande_form' &&
+                  message.openPanel.params.grill_mode === true;
+
                 const visibleUiBlocks = (message.uiBlocks ?? []).filter((block) => {
                   if (typeof block !== 'object' || block === null || !('type' in block)) {
                     return true;
                   }
-                  return (block as { type?: unknown }).type !== 'run_log_drawer';
+                  const blockType = (block as { type?: unknown }).type;
+                  if (blockType === 'run_log_drawer') return false;
+                  // Quand le studio Grill-me interactif est affiché inline, éviter la carte d'alerte redondante
+                  if (hasGrillMeStudio && blockType === 'status_alert_card') return false;
+                  return true;
                 });
 
                 const alertBlockWithSameText = visibleUiBlocks.some((block) => {
@@ -522,6 +530,9 @@ export function ChatWorkspace({
                         directive={message.openPanel}
                         userRole={user.role}
                         summaryText={message.assistant === 'A8' ? message.content : undefined}
+                        onSelectPrompt={(prompt) => {
+                          submitMessage(prompt);
+                        }}
                       />
                     ) : null}
 

@@ -57,6 +57,26 @@ _INTERNAL_TOOL_KEYWORDS: tuple[str, ...] = (
     "progiciel interne",
     "doxa interne",
 )
+_KNOWN_WILAYAS: tuple[str, ...] = (
+    "Alger",
+    "Oran",
+    "Constantine",
+    "Tlemcen",
+    "Sétif",
+    "Annaba",
+    "Béjaïa",
+    "Blida",
+    "Tizi Ouzou",
+    "Batna",
+)
+_WORD_NUMBERS: dict[str, int] = {
+    "un": 1,
+    "une": 1,
+    "deux": 2,
+    "trois": 3,
+    "quatre": 4,
+    "cinq": 5,
+}
 
 
 # ---------------------------------------------------------------------------
@@ -176,6 +196,7 @@ class DefaultManagerRequestDataPort:
 class EtatGrill(TypedDict, total=False):
     message: str
     delimited_message: str
+    grill_turn: int
     departement: dict[str, Any]
     exemples: list[dict[str, Any]]
     brouillon: dict[str, Any] | None
@@ -201,6 +222,159 @@ def _normalize(text: str) -> str:
     return _WHITESPACE_RE.sub(" ", no_accents).strip().lower()
 
 
+def _extract_places_from_text(message: str, norm: str) -> dict[str, int]:
+    """Extrait les paires `{wilaya: nb_postes}` depuis des tournures naturelles FR."""
+    places: dict[str, int] = {}
+    for city in _KNOWN_WILAYAS:
+        city_norm = _normalize(city)
+        if city_norm not in norm:
+            continue
+        # Ex. "2 à Oran", "2 postes à Oran", "1 Oran", "Oran : 2", "Oran:2"
+        m_before = re.search(
+            rf"(\d+)\s*(?:postes?\s*)?(?:a|sur|en)?\s*{re.escape(city_norm)}\b",
+            norm,
+        )
+        m_after = re.search(rf"\b{re.escape(city_norm)}\s*[:=-]\s*(\d+)", norm)
+        if m_before:
+            places[city] = max(1, int(m_before.group(1)))
+        elif m_after:
+            places[city] = max(1, int(m_after.group(1)))
+        else:
+            places[city] = 1
+    return places
+
+
+def _merge_drafts(
+    existing: DemandePartielle | None,
+    candidate: DemandePartielle,
+) -> DemandePartielle:
+    """Fusionne sans perte un brouillon existant et un nouveau tour d'extraction LLM."""
+    if existing is None:
+        return candidate
+
+    merged = existing.model_copy(deep=True)
+    if candidate.intitule and candidate.intitule.strip():
+        merged.intitule = candidate.intitule.strip()
+    if candidate.cause is not None:
+        merged.cause = candidate.cause
+    if candidate.nb_postes is not None:
+        merged.nb_postes = candidate.nb_postes
+    if candidate.postes_par_lieu:
+        merged.postes_par_lieu = dict(candidate.postes_par_lieu)
+    if candidate.missions:
+        seen_m = {_normalize(m) for m in merged.missions}
+        for mission in candidate.missions:
+            if _normalize(mission) not in seen_m:
+                merged.missions.append(mission)
+                seen_m.add(_normalize(mission))
+    if candidate.criteres:
+        by_key = {_normalize(c.libelle): c for c in merged.criteres}
+        for crit in candidate.criteres:
+            by_key[_normalize(crit.libelle)] = crit
+        merged.criteres = list(by_key.values())
+    if candidate.langues:
+        seen_l = {_normalize(lang) for lang in merged.langues}
+        for lang in candidate.langues:
+            if _normalize(lang) not in seen_l:
+                merged.langues.append(lang)
+                seen_l.add(_normalize(lang))
+    return merged
+
+
+def _apply_reclassification_commands(draft: DemandePartielle, norm: str) -> None:
+    """Applique les décisions Grill-me du Manager sur les challenges (cas Nassim)."""
+    if any(
+        kw in norm
+        for kw in (
+            "en formable",
+            "reclasser l'outil",
+            "outil interne en formable",
+            "passer en formable",
+        )
+    ):
+        for crit in draft.criteres:
+            if any(ik in _normalize(crit.libelle) for ik in _INTERNAL_TOOL_KEYWORDS):
+                crit.niveau = "FORMABLE"
+
+    if any(
+        kw in norm
+        for kw in (
+            "en important",
+            "experience en important",
+            "assouplir l'experience",
+            "passer en important",
+        )
+    ):
+        for crit in draft.criteres:
+            if _EXP_YEARS_RE.search(crit.libelle) and crit.niveau == "INDISPENSABLE":
+                crit.niveau = "IMPORTANT"
+
+
+def reconstruct_draft_from_panel_params(
+    params: dict[str, Any] | None,
+) -> tuple[DemandePartielle | None, int, bool]:
+    """Reconstruit `(brouillon, grill_turn, is_ready)` depuis `open_panel.params` persisté."""
+    if not isinstance(params, dict):
+        return None, 0, True
+
+    intitule = params.get("intitule") if isinstance(params.get("intitule"), str) else None
+    raw_cause = params.get("cause")
+    cause: Literal["CREATION", "REMPLACEMENT", "SURCROIT"] | None = (
+        raw_cause if raw_cause in ("CREATION", "REMPLACEMENT", "SURCROIT") else None
+    )
+    raw_nb = params.get("nb_postes")
+    nb_postes = int(raw_nb) if isinstance(raw_nb, int) and 1 <= raw_nb <= 50 else None
+
+    postes_par_lieu: dict[str, int] = {}
+    raw_lieux = params.get("lieux")
+    if isinstance(raw_lieux, list):
+        for entry in raw_lieux:
+            if isinstance(entry, str) and ":" in entry:
+                city, _, raw_cnt = entry.partition(":")
+                city_clean = city.strip()
+                try:
+                    cnt = int(raw_cnt.strip())
+                except ValueError:
+                    cnt = 1
+                if city_clean:
+                    postes_par_lieu[city_clean] = max(1, cnt)
+
+    missions = [
+        m.strip() for m in (params.get("missions") or []) if isinstance(m, str) and m.strip()
+    ]
+    criteres: list[CritereDemandeDraft] = []
+    niveau_pairs: tuple[tuple[str, Literal["INDISPENSABLE", "IMPORTANT", "FORMABLE"]], ...] = (
+        ("criteres_indispensables", "INDISPENSABLE"),
+        ("criteres_importants", "IMPORTANT"),
+        ("criteres_formables", "FORMABLE"),
+    )
+    for key, niveau in niveau_pairs:
+        raw_list = params.get(key)
+        if isinstance(raw_list, list):
+            for lbl in raw_list:
+                if isinstance(lbl, str) and lbl.strip():
+                    criteres.append(CritereDemandeDraft(libelle=lbl.strip(), niveau=niveau))
+    langues = [
+        lang.strip()
+        for lang in (params.get("langues") or [])
+        if isinstance(lang, str) and lang.strip()
+    ]
+
+    draft = DemandePartielle(
+        intitule=intitule,
+        cause=cause,
+        nb_postes=nb_postes,
+        postes_par_lieu=postes_par_lieu,
+        missions=missions,
+        criteres=criteres,
+        langues=langues,
+    )
+    raw_turn = params.get("grill_turn")
+    turn = int(raw_turn) if isinstance(raw_turn, int) else 1
+    is_ready = bool(params.get("grill_ready", False))
+    return draft, turn, is_ready
+
+
 def extract_demande_deterministic(
     message: str,
     *,
@@ -212,35 +386,75 @@ def extract_demande_deterministic(
     norm = _normalize(message)
     draft = existing.model_copy(deep=True) if existing else DemandePartielle()
 
-    if draft.intitule is None:
+    # Reclassifications explicites sur challenges Grill-me
+    _apply_reclassification_commands(draft, norm)
+
+    # Intitulé (initial ou précision d'un intitulé trop vague « polyvalent »)
+    m_explicit_title = re.search(
+        r"(?:intitule|poste)\s*[:=-]\s*([^\n.;,]{3,120})", message, re.IGNORECASE
+    )
+    if m_explicit_title:
+        draft.intitule = m_explicit_title.group(1).strip()
+    elif draft.intitule is None or "polyvalent" in _normalize(draft.intitule):
         if "polyvalent" in norm and "developpeur" in norm:
             draft.intitule = "Développeur polyvalent"
         elif "data analyst" in norm:
             draft.intitule = "Data Analyst"
-        elif "developpeur" in norm:
+        elif "backend" in norm and ("python" in norm or "fastapi" in norm):
+            draft.intitule = "Développeur Backend Python"
+        elif "frontend" in norm or "react" in norm:
+            draft.intitule = "Développeur Frontend React"
+        elif "full-stack" in norm or "fullstack" in norm:
             draft.intitule = "Développeur Full-Stack"
-        elif message.strip():
+        elif "commercial" in norm or "charge de clientele" in norm:
+            draft.intitule = "Chargé de clientèle"
+        elif "technicien" in norm and "informatique" in norm:
+            draft.intitule = "Technicien informatique"
+        elif draft.intitule is None and "developpeur" in norm:
+            draft.intitule = "Développeur Full-Stack"
+        elif draft.intitule is None and message.strip():
             draft.intitule = message.strip()[:120]
 
-    if draft.cause is None:
-        if "remplacement" in norm or "remplacer" in norm:
-            draft.cause = "REMPLACEMENT"
-        elif "surcroit" in norm or "pic" in norm:
-            draft.cause = "SURCROIT"
-        elif any(k in norm for k in ("creation", "nouveau poste", "renforcer l'equipe")):
-            draft.cause = "CREATION"
+    if "remplacement" in norm or "remplacer" in norm or "depart" in norm:
+        draft.cause = "REMPLACEMENT"
+    elif "surcroit" in norm or "pic" in norm or "hausse" in norm:
+        draft.cause = "SURCROIT"
+    elif any(k in norm for k in ("creation", "nouveau poste", "renforcer l'equipe")):
+        draft.cause = "CREATION"
 
-    if draft.nb_postes is None:
-        m_nb = re.search(r"(\d+)\s*postes?", norm)
-        if m_nb:
-            draft.nb_postes = int(m_nb.group(1))
+    m_nb = re.search(r"(\d+)\s*(?:postes?|profils?|personnes?)", norm)
+    if m_nb:
+        draft.nb_postes = max(1, min(50, int(m_nb.group(1))))
+    elif draft.nb_postes is None:
+        for word, val in _WORD_NUMBERS.items():
+            if re.search(rf"\b{word}\s+(?:postes?|profils?)\b", norm):
+                draft.nb_postes = val
+                break
 
-    for city in ("Alger", "Oran", "Constantine", "Sétif", "Annaba"):
-        if _normalize(city) in norm and city not in draft.postes_par_lieu:
-            draft.postes_par_lieu[city] = draft.nb_postes or 1
+    found_places = _extract_places_from_text(message, norm)
+    if found_places:
+        if len(found_places) == 1 and draft.nb_postes is not None:
+            only_city = next(iter(found_places))
+            if found_places[only_city] == 1 and draft.nb_postes > 1:
+                found_places[only_city] = draft.nb_postes
+        draft.postes_par_lieu.update(found_places)
+        if draft.nb_postes is None:
+            draft.nb_postes = sum(draft.postes_par_lieu.values())
 
     if not draft.langues:
         draft.langues = list(departement.langues_defaut)
+
+    # Extraction de missions explicitement saisies en multi-tour
+    m_missions = re.search(r"missions?\s*[:=-]\s*(.+)", message, re.IGNORECASE | re.DOTALL)
+    if m_missions:
+        raw_parts = re.split(r"[\n;•]+|(?:\s+et\s+)", m_missions.group(1))
+        cleaned_missions = [p.strip(" -•.") for p in raw_parts if len(p.strip(" -•.")) >= 8]
+        if cleaned_missions:
+            existing_m = {_normalize(m) for m in draft.missions}
+            for cm in cleaned_missions:
+                if _normalize(cm) not in existing_m:
+                    draft.missions.append(cm)
+                    existing_m.add(_normalize(cm))
 
     # Extraction de critères explicitement cités (exp >= N ans, outils, outil interne)
     existing_labels = {_normalize(c.libelle) for c in draft.criteres}
@@ -251,7 +465,7 @@ def extract_demande_deterministic(
             draft.criteres.append(CritereDemandeDraft(libelle=label, niveau="INDISPENSABLE"))
             existing_labels.add(_normalize(label))
 
-    for tool_kw in (*departement.outils_courants, "Power BI", "React", "FastAPI", "SQL"):
+    for tool_kw in (*departement.outils_courants, "Power BI", "React", "FastAPI", "SQL", "CRM"):
         if _normalize(tool_kw) in norm and _normalize(tool_kw) not in existing_labels:
             draft.criteres.append(CritereDemandeDraft(libelle=tool_kw, niveau="INDISPENSABLE"))
             existing_labels.add(_normalize(tool_kw))
@@ -329,8 +543,103 @@ def validate_and_challenge_demande(draft: DemandePartielle) -> tuple[list[str], 
     return manquants, alertes
 
 
-def _build_draft_panel_params(draft: DemandePartielle) -> dict[str, PanelParamValue]:
-    """Sérialise le brouillon A1 en `params` strictement conformes à `OpenPanelDirective`."""
+def _compute_grill_completion_pct(
+    draft: DemandePartielle,
+    manquants: list[str],
+    alertes: list[str],
+) -> int:
+    """Calcule un pourcentage d'avancement transparent (0..100%) sur les 6 piliers Grill-me."""
+    completed = 0
+    if draft.intitule and "polyvalent" not in _normalize(draft.intitule):
+        completed += 1
+    elif draft.intitule:
+        completed += 0
+    if draft.cause is not None:
+        completed += 1
+    if draft.nb_postes is not None:
+        completed += 1
+    if draft.postes_par_lieu and (
+        draft.nb_postes is None or sum(draft.postes_par_lieu.values()) == draft.nb_postes
+    ):
+        completed += 1
+    if draft.missions:
+        completed += 1
+    if any(c.niveau == "INDISPENSABLE" for c in draft.criteres):
+        completed += 1
+
+    base = round((completed / 6) * 100)
+    if not manquants and not alertes:
+        return 100
+    if alertes and base >= 95:
+        return 90
+    return max(10, min(95, base))
+
+
+def _build_grill_quick_choices(
+    draft: DemandePartielle,
+    manquants: list[str],
+    alertes: list[str],
+    departement: DepartmentProfile,
+) -> list[str]:
+    """Génère 2 à 4 réponses rapides cliquables adaptées au prochain nœud Grill-me."""
+    choices: list[str] = []
+
+    # Priorité 1 : résoudre les challenges Nassim en 1 clic
+    for alerte in alertes:
+        low = _normalize(alerte)
+        if "formable" in low and "Reclasser l'outil interne en FORMABLE" not in choices:
+            choices.append("Reclasser l'outil interne en FORMABLE")
+        elif "important" in low and "Passer l'expérience en IMPORTANT" not in choices:
+            choices.append("Passer l'expérience en IMPORTANT")
+        elif "polyvalent" in low:
+            choices.append("Intitulé : Développeur Full-Stack Python / React")
+
+    # Priorité 2 : combler le premier pilier manquant avec des choix concrets
+    if "cause" in manquants and len(choices) < 4:
+        choices.extend(
+            [
+                "Cause : Création de poste",
+                "Cause : Remplacement suite à départ",
+                "Cause : Hausse d'activité",
+            ]
+        )
+    elif ("nb_postes" in manquants or "postes_par_lieu" in manquants) and len(choices) < 4:
+        default_city = departement.lieux_defaut[0] if departement.lieux_defaut else "Alger"
+        choices.extend(
+            [
+                f"1 poste à {default_city}",
+                f"2 postes à {default_city}",
+                f"2 postes : 1 {default_city}, 1 Oran",
+            ]
+        )
+    elif "missions" in manquants and len(choices) < 4:
+        choices.append(
+            "Missions : concevoir les fonctionnalités clés, assurer la qualité et documenter"
+        )
+    elif "criteres_indispensables" in manquants and len(choices) < 4:
+        top_tools = ", ".join(departement.outils_courants[:2]) or "Compétences cœur métier"
+        choices.append(f"Critères indispensables : {top_tools}")
+
+    return list(dict.fromkeys(choices))[:4]
+
+
+def _build_draft_panel_params(
+    draft: DemandePartielle,
+    *,
+    manquants: list[str] | None = None,
+    alertes: list[str] | None = None,
+    questions: list[str] | None = None,
+    quick_choices: list[str] | None = None,
+    grill_turn: int = 1,
+    department_name: str | None = None,
+) -> dict[str, PanelParamValue]:
+    """Sérialise le brouillon A1 et l'état Grill-me en `params` conformes à `OpenPanelDirective`."""
+    missing_list = list(manquants or [])
+    alerts_list = list(alertes or [])
+    questions_list = list(questions or [])
+    choices_list = list(quick_choices or [])
+    completion = _compute_grill_completion_pct(draft, missing_list, alerts_list)
+
     params: dict[str, PanelParamValue] = {
         "intitule": draft.intitule,
         "cause": draft.cause,
@@ -344,6 +653,15 @@ def _build_draft_panel_params(draft: DemandePartielle) -> dict[str, PanelParamVa
         "criteres_formables": [c.libelle for c in draft.criteres if c.niveau == "FORMABLE"],
         "langues": list(draft.langues),
         "auto_submit": False,
+        "grill_mode": True,
+        "grill_turn": grill_turn,
+        "grill_completion_pct": completion,
+        "grill_ready": len(missing_list) == 0 and len(alerts_list) == 0,
+        "grill_missing": missing_list,
+        "grill_alertes": alerts_list,
+        "grill_questions": questions_list,
+        "grill_quick_choices": choices_list,
+        "department_name": department_name,
     }
     return params
 
@@ -449,18 +767,28 @@ def build_a1_grill_me_graph(
         )
 
         if llm is not None:
+            existing_json = existing.model_dump_json() if existing is not None else "null"
             system_prompt = (
                 "### RÔLE\n"
-                "Tu es l'assistant Grill-me A1 de Doxa (aide à la formulation de demande).\n\n"
+                "Tu es le skill Grill-me de Doxa Recrutement (entretien structuré avec un Manager "
+                "pour bâtir une fiche de recrutement solide avant soumission DRH).\n\n"
                 "### INSTRUCTIONS\n"
-                "Extrais une `DemandePartielle` depuis `<MESSAGE_MANAGER>` et les profils "
-                "du département. N'invente aucun critère obligatoire non justifié."
+                "1. Fusionne le nouveau message du Manager (`<MESSAGE_MANAGER>`) avec le "
+                "`BROUILLON_ACTUEL` ci-dessous sans jamais effacer un champ déjà confirmé.\n"
+                "2. Si le Manager répond à un challenge (ex. reclasser un outil interne en "
+                "FORMABLE, passer l'expérience en IMPORTANT, ou préciser un intitulé), applique "
+                "exactement cette modification.\n"
+                "3. N'invente aucun critère obligatoire non mentionné ; distingue clairement "
+                "INDISPENSABLE, IMPORTANT et FORMABLE.\n"
+                "4. Retourne strictement une `DemandePartielle` valide."
             )
             messages: list[BaseMessage] = [
                 SystemMessage(content=system_prompt),
                 HumanMessage(
                     content=(
-                        f"Département : {dept.nom} (outils={dept.outils_courants})\n"
+                        f"Département : {dept.nom} (outils={dept.outils_courants}, "
+                        f"lieux_defaut={dept.lieux_defaut})\n"
+                        f"BROUILLON_ACTUEL : {existing_json}\n"
                         f"{state['delimited_message']}"
                     )
                 ),
@@ -468,12 +796,14 @@ def build_a1_grill_me_graph(
             runnable = llm.with_structured_output(DemandePartielle)
             try:
                 raw = runnable.invoke(messages)
-                draft = (
+                extracted = (
                     raw
                     if isinstance(raw, DemandePartielle)
                     else DemandePartielle.model_validate(raw)
                 )
-            except ValidationError:
+                draft = _merge_drafts(existing, extracted)
+                _apply_reclassification_commands(draft, _normalize(state["message"]))
+            except (ValidationError, Exception):
                 draft = extract_demande_deterministic(
                     state["message"], departement=dept, exemples=examples, existing=existing
                 )
@@ -489,17 +819,28 @@ def build_a1_grill_me_graph(
 
     def node_val_challenge(state: EtatGrill, config: RunnableConfig) -> EtatGrill:
         started = time.perf_counter()
+        dept = DepartmentProfile.model_validate(state["departement"])
         draft = DemandePartielle.model_validate(state["brouillon"])
+        grill_turn = int(state.get("grill_turn") or 1)
         manquants, alertes = validate_and_challenge_demande(draft)
         questions = _build_questions(manquants, alertes)
+        quick_choices = _build_grill_quick_choices(draft, manquants, alertes, dept)
         dur = int((time.perf_counter() - started) * 1000)
         steps = list(state.get("run_steps", []))
         steps.append({"node": "val_validate_challenge", "duration_ms": dur, "status": "OK"})
 
         open_panel = OpenPanelDirective(
             panel_id="demande_form",
-            params=_build_draft_panel_params(draft),
-            title=f"Brouillon demande — {draft.intitule or 'Nouveau besoin'}",
+            params=_build_draft_panel_params(
+                draft,
+                manquants=manquants,
+                alertes=alertes,
+                questions=questions,
+                quick_choices=quick_choices,
+                grill_turn=grill_turn,
+                department_name=dept.nom,
+            ),
+            title=f"Grill-me · {draft.intitule or 'Nouvelle demande'}",
         )
         run_id = str((config.get("configurable") or {}).get("run_id") or uuid4().hex)
         now = datetime.now(UTC)
@@ -579,6 +920,7 @@ def run_a1_grill_me_workflow(
     context: AgentUserContext,
     message: str,
     existing_draft: DemandePartielle | None = None,
+    grill_turn: int = 1,
     session: Session | None = None,
     conversation_id: int | None = None,
     data_port: ManagerRequestDataPort | None = None,
@@ -588,7 +930,7 @@ def run_a1_grill_me_workflow(
     """Exécute un tour du workflow A1 (Grill-me Manager) et trace dans `ai_run_logs`."""
     active_run_id = run_id or uuid4().hex
     compiled = build_a1_grill_me_graph(data_port=data_port, llm=llm)
-    initial: EtatGrill = {"message": message}
+    initial: EtatGrill = {"message": message, "grill_turn": max(1, grill_turn)}
     if existing_draft is not None:
         initial["brouillon"] = existing_draft.model_dump(mode="json")
 
@@ -648,6 +990,7 @@ __all__ = [
     "ManagerRequestDataPort",
     "build_a1_grill_me_graph",
     "extract_demande_deterministic",
+    "reconstruct_draft_from_panel_params",
     "run_a1_grill_me_workflow",
     "validate_and_challenge_demande",
 ]
