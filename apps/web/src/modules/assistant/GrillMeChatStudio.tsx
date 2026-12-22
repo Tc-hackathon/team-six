@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { type KeyboardEvent, type SubmitEvent, useState } from 'react';
 
 import { ManagerDemandeDrawer } from '@/modules/demandes';
 import {
@@ -6,6 +6,7 @@ import {
   ArrowRightIcon,
   CheckCircleIcon,
   FileTextIcon,
+  SendIcon,
   ShieldIcon,
   SparklesIcon,
 } from '@/shared/ui/Icons';
@@ -32,10 +33,9 @@ export interface GrillMeChatStudioProps {
 }
 
 /**
- * Studio interactif du Skill Grill-me Manager (A1) rendu directement dans le chat.
- * Permet un entretien guidé multi-tour (jauge de complétude, 6 piliers, challenges Nassim,
- * réponses rapides 1-clic, matrice Indispensable/Important/Formable) puis bascule inline
- * vers le formulaire pré-rempli (`ManagerDemandeDrawer`) pour soumission manuelle DRH.
+ * Studio interactif « Demande guidée (Grill-me) » rendu directement dans le chat Manager.
+ * Combine saisie de texte libre + suggestions rapides contextuelles + challenges Nassim
+ * + bascule inline vers le formulaire complet (`ManagerDemandeDrawer`) sans quitter le chat.
  */
 export function GrillMeChatStudio({ directive, onSelectPrompt }: GrillMeChatStudioProps) {
   const params = directive.params;
@@ -45,6 +45,7 @@ export function GrillMeChatStudio({ directive, onSelectPrompt }: GrillMeChatStud
   const [activeTab, setActiveTab] = useState<'grill' | 'form'>(
     isGrillMode && !isReady ? 'grill' : 'form',
   );
+  const [freeReply, setFreeReply] = useState('');
 
   const intitule =
     typeof params.intitule === 'string' && params.intitule.trim().length > 0
@@ -75,6 +76,9 @@ export function GrillMeChatStudio({ directive, onSelectPrompt }: GrillMeChatStud
   const alertes = readStringList(params.grill_alertes);
   const questions = readStringList(params.grill_questions);
   const quickChoices = readStringList(params.grill_quick_choices);
+
+  const activeQuestion = questions[0] ?? alertes[0] ?? null;
+  const remainingQuestions = questions.slice(1);
 
   const pillars = [
     {
@@ -107,13 +111,32 @@ export function GrillMeChatStudio({ directive, onSelectPrompt }: GrillMeChatStud
 
   const completedCount = pillars.filter((p) => p.done).length;
 
+  function submitFreeReply() {
+    const cleaned = freeReply.trim();
+    if (!cleaned || !onSelectPrompt) return;
+    onSelectPrompt(cleaned);
+    setFreeReply('');
+  }
+
+  function handleFreeFormSubmit(event: SubmitEvent<HTMLFormElement>) {
+    event.preventDefault();
+    submitFreeReply();
+  }
+
+  function handleFreeKeyDown(event: KeyboardEvent<HTMLTextAreaElement>) {
+    if (event.key === 'Enter' && !event.shiftKey) {
+      event.preventDefault();
+      submitFreeReply();
+    }
+  }
+
   return (
     <div className="grill-studio" data-grill-turn={String(grillTurn)}>
       <div className="grill-studio__topbar">
         <div className="grill-studio__meta">
           <span className="grill-studio__pill-badge">
             <SparklesIcon size={12} />
-            <span>Skill Grill-me · Tour {grillTurn}</span>
+            <span>Demande guidée · Étape {grillTurn}</span>
           </span>
           {departmentName ? <span className="drh-chip">{departmentName}</span> : null}
           <span className={`grill-studio__status-pill${isReady ? ' is-ready' : ''}`}>
@@ -123,7 +146,11 @@ export function GrillMeChatStudio({ directive, onSelectPrompt }: GrillMeChatStud
           </span>
         </div>
 
-        <div className="grill-studio__tabs" role="tablist" aria-label="Mode Grill-me">
+        <div
+          className="grill-studio__tabs"
+          role="tablist"
+          aria-label="Mode de saisie de la demande"
+        >
           <button
             type="button"
             role="tab"
@@ -134,7 +161,7 @@ export function GrillMeChatStudio({ directive, onSelectPrompt }: GrillMeChatStud
             }}
           >
             <SparklesIcon size={13} />
-            <span>Entretien guidé</span>
+            <span>Demande guidée</span>
           </button>
           <button
             type="button"
@@ -169,11 +196,71 @@ export function GrillMeChatStudio({ directive, onSelectPrompt }: GrillMeChatStud
 
       {activeTab === 'grill' ? (
         <div className="grill-studio__content">
+          {activeQuestion ? (
+            <div className="grill-studio__focus-card">
+              <p className="grill-studio__section-label">Question en cours</p>
+              <p className="grill-studio__focus-question">{activeQuestion}</p>
+
+              {onSelectPrompt ? (
+                <form className="grill-studio__free-form" onSubmit={handleFreeFormSubmit}>
+                  <label className="sr-only" htmlFor={`grill-free-input-${String(grillTurn)}`}>
+                    Votre réponse libre pour la demande guidée
+                  </label>
+                  <textarea
+                    id={`grill-free-input-${String(grillTurn)}`}
+                    className="grill-studio__textarea"
+                    rows={2}
+                    placeholder="Saisissez votre réponse libre ici (ex. Création de 2 postes à Oran, intitulé exact, missions ou critères)…"
+                    value={freeReply}
+                    onChange={(event) => {
+                      setFreeReply(event.target.value);
+                    }}
+                    onKeyDown={handleFreeKeyDown}
+                  />
+                  <div className="grill-studio__free-actions">
+                    <span className="grill-studio__hint">
+                      Entrée pour envoyer · Maj+Entrée pour nouvelle ligne
+                    </span>
+                    <button
+                      type="submit"
+                      className="btn btn--primary btn--sm"
+                      disabled={!freeReply.trim()}
+                    >
+                      <SendIcon size={13} />
+                      <span>Envoyer ma réponse</span>
+                    </button>
+                  </div>
+                </form>
+              ) : null}
+
+              {quickChoices.length > 0 && onSelectPrompt ? (
+                <div className="grill-studio__choices" aria-label="Suggestions rapides">
+                  <p className="grill-studio__section-label">Ou choisir une réponse rapide</p>
+                  <div className="grill-studio__choices-row">
+                    {quickChoices.map((choice) => (
+                      <button
+                        key={choice}
+                        type="button"
+                        className="grill-studio__choice-btn"
+                        onClick={() => {
+                          onSelectPrompt(choice);
+                        }}
+                      >
+                        <span>{choice}</span>
+                        <ArrowRightIcon size={12} />
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              ) : null}
+            </div>
+          ) : null}
+
           {alertes.length > 0 ? (
             <div className="grill-studio__challenges" role="status">
               <div className="grill-studio__section-head">
                 <AlertTriangleIcon size={14} />
-                <strong>Points challengés avant validation DRH</strong>
+                <strong>Points de vigilance détectés avant validation DRH</strong>
               </div>
               <ul className="grill-studio__list">
                 {alertes.map((alerte, idx) => (
@@ -183,37 +270,14 @@ export function GrillMeChatStudio({ directive, onSelectPrompt }: GrillMeChatStud
             </div>
           ) : null}
 
-          {questions.length > 0 ? (
+          {remainingQuestions.length > 0 ? (
             <div className="grill-studio__questions">
-              <p className="grill-studio__section-label">
-                Questions ciblées pour affiner votre besoin
-              </p>
+              <p className="grill-studio__section-label">Prochains points à aborder</p>
               <ul className="grill-studio__list">
-                {questions.map((q, idx) => (
+                {remainingQuestions.map((q, idx) => (
                   <li key={`grill-q-${String(idx)}`}>{q}</li>
                 ))}
               </ul>
-            </div>
-          ) : null}
-
-          {quickChoices.length > 0 && onSelectPrompt ? (
-            <div className="grill-studio__choices" aria-label="Réponses rapides Grill-me">
-              <p className="grill-studio__section-label">Répondre en un clic</p>
-              <div className="grill-studio__choices-row">
-                {quickChoices.map((choice) => (
-                  <button
-                    key={choice}
-                    type="button"
-                    className="grill-studio__choice-btn"
-                    onClick={() => {
-                      onSelectPrompt(choice);
-                    }}
-                  >
-                    <span>{choice}</span>
-                    <ArrowRightIcon size={12} />
-                  </button>
-                ))}
-              </div>
             </div>
           ) : null}
 

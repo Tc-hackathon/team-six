@@ -117,7 +117,10 @@ class SmtpEmailTransport:
         cfg = self._resolve_settings()
         safe_recipient = sanitize_header(recipient_email, max_length=320)
         safe_subject = sanitize_header(subject, max_length=255)
-        safe_from_email = sanitize_header(cfg.smtp_from_email, max_length=320)
+        raw_from = cfg.smtp_from_email.strip()
+        if (not raw_from or raw_from.endswith(".local")) and "@" in cfg.smtp_user:
+            raw_from = cfg.smtp_user.strip()
+        safe_from_email = sanitize_header(raw_from, max_length=320)
         safe_from_name = sanitize_header(cfg.smtp_from_name, max_length=120)
 
         msg = EmailMessage()
@@ -146,14 +149,21 @@ class SmtpEmailTransport:
             body_html=body_html,
         )
 
+        smtp_user = cfg.smtp_user.strip()
+        smtp_password = (
+            cfg.smtp_password.replace(" ", "")
+            if "gmail.com" in cfg.smtp_host.lower()
+            else cfg.smtp_password
+        )
+
         if cfg.smtp_use_ssl:
             with smtplib.SMTP_SSL(
                 host=cfg.smtp_host,
                 port=cfg.smtp_port,
                 timeout=cfg.smtp_timeout_seconds,
             ) as client:
-                if cfg.smtp_user:
-                    client.login(cfg.smtp_user, cfg.smtp_password)
+                if smtp_user:
+                    client.login(smtp_user, smtp_password)
                 client.send_message(message)
             return
 
@@ -166,8 +176,8 @@ class SmtpEmailTransport:
                 client.ehlo()
                 client.starttls()
                 client.ehlo()
-            if cfg.smtp_user:
-                client.login(cfg.smtp_user, cfg.smtp_password)
+            if smtp_user:
+                client.login(smtp_user, smtp_password)
             client.send_message(message)
 
     async def send_email_async(
@@ -205,7 +215,9 @@ class AutoEmailTransport:
     ) -> None:
         cfg = get_settings()
         has_smtp = bool(cfg.smtp_host.strip())
-        has_authenticated_smtp = has_smtp and bool(cfg.smtp_user.strip())
+        has_authenticated_smtp = (
+            has_smtp and bool(cfg.smtp_user.strip()) and bool(cfg.smtp_password.strip())
+        )
         has_resend = bool(cfg.resend_api_key.strip()) and cfg.app_env != "test"
 
         # Si un relais SMTP authentifié (ex. Gmail, Brevo, Office365) est configuré,

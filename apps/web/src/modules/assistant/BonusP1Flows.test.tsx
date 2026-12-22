@@ -277,8 +277,16 @@ describe('Bonus P1 Flows (FE-09)', () => {
       </QueryClientProvider>,
     );
 
-    expect(screen.getByText(/Skill Grill-me · Tour 1/i)).toBeInTheDocument();
-    expect(screen.getByText(/Points challengés avant validation DRH/i)).toBeInTheDocument();
+    expect(screen.getByText(/Demande guidée · Étape 1/i)).toBeInTheDocument();
+    expect(
+      screen.getByText(/Points de vigilance détectés avant validation DRH/i),
+    ).toBeInTheDocument();
+
+    // Saisie de texte libre directement dans Demande guidée
+    const freeTextarea = screen.getByLabelText(/Votre réponse libre pour la demande guidée/i);
+    fireEvent.change(freeTextarea, { target: { value: 'Création de 2 postes à Oran' } });
+    fireEvent.click(screen.getByRole('button', { name: /Envoyer ma réponse/i }));
+    expect(onSelectPrompt).toHaveBeenCalledWith('Création de 2 postes à Oran');
 
     // Clic sur une réponse rapide -> renvoie directement le prompt au chat
     fireEvent.click(screen.getByRole('button', { name: /Reclasser l'outil interne en FORMABLE/i }));

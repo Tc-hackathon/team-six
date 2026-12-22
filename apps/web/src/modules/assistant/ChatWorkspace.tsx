@@ -463,88 +463,96 @@ export function ChatWorkspace({
             </section>
           ) : (
             <div className="chat-messages" role="log" aria-live="polite">
-              {activeThread.messages.map((message) => {
-                const hasGrillMeStudio =
-                  message.openPanel?.panel_id === 'demande_form' &&
-                  message.openPanel.params.grill_mode === true;
+              {(() => {
+                let latestSurfaceIndex = -1;
+                activeThread.messages.forEach((m, idx) => {
+                  if (m.openPanel) latestSurfaceIndex = idx;
+                });
+                return activeThread.messages.map((message, messageIndex) => {
+                  const hasGrillMeStudio =
+                    message.openPanel?.panel_id === 'demande_form' &&
+                    message.openPanel.params.grill_mode === true;
+                  const isLatestSurface = messageIndex === latestSurfaceIndex;
 
-                const visibleUiBlocks = (message.uiBlocks ?? []).filter((block) => {
-                  if (typeof block !== 'object' || block === null || !('type' in block)) {
+                  const visibleUiBlocks = (message.uiBlocks ?? []).filter((block) => {
+                    if (typeof block !== 'object' || block === null || !('type' in block)) {
+                      return true;
+                    }
+                    const blockType = (block as { type?: unknown }).type;
+                    if (blockType === 'run_log_drawer') return false;
+                    // Quand le studio Grill-me interactif est affiché inline, éviter la carte d'alerte redondante
+                    if (hasGrillMeStudio && blockType === 'status_alert_card') return false;
                     return true;
-                  }
-                  const blockType = (block as { type?: unknown }).type;
-                  if (blockType === 'run_log_drawer') return false;
-                  // Quand le studio Grill-me interactif est affiché inline, éviter la carte d'alerte redondante
-                  if (hasGrillMeStudio && blockType === 'status_alert_card') return false;
-                  return true;
-                });
+                  });
 
-                const alertBlockWithSameText = visibleUiBlocks.some((block) => {
-                  if (typeof block !== 'object' || block === null) return false;
-                  const candidate = block as { type?: unknown; props?: { reason?: unknown } };
+                  const alertBlockWithSameText = visibleUiBlocks.some((block) => {
+                    if (typeof block !== 'object' || block === null) return false;
+                    const candidate = block as { type?: unknown; props?: { reason?: unknown } };
+                    return (
+                      candidate.type === 'status_alert_card' &&
+                      typeof candidate.props?.reason === 'string' &&
+                      candidate.props.reason.trim() === message.content.trim()
+                    );
+                  });
+
                   return (
-                    candidate.type === 'status_alert_card' &&
-                    typeof candidate.props?.reason === 'string' &&
-                    candidate.props.reason.trim() === message.content.trim()
-                  );
-                });
+                    <article
+                      key={message.id}
+                      className={`chat-message chat-message--${message.role}`}
+                    >
+                      <div className="chat-message__meta">
+                        <span className="chat-message__author">
+                          {message.role === 'user' ? user.prenom : 'Assistant Doxa'}
+                        </span>
+                        {message.status === 'AWAITING_APPROVAL' ? (
+                          <StatusBadge
+                            status="EN_ATTENTE"
+                            label="Confirmation requise"
+                            tone="warning"
+                          />
+                        ) : null}
+                        <time>{message.createdAtLabel}</time>
+                      </div>
 
-                return (
-                  <article
-                    key={message.id}
-                    className={`chat-message chat-message--${message.role}`}
-                  >
-                    <div className="chat-message__meta">
-                      <span className="chat-message__author">
-                        {message.role === 'user' ? user.prenom : 'Assistant Doxa'}
-                      </span>
-                      {message.status === 'AWAITING_APPROVAL' ? (
-                        <StatusBadge
-                          status="EN_ATTENTE"
-                          label="Confirmation requise"
-                          tone="warning"
+                      {message.content && !alertBlockWithSameText ? (
+                        <p className="chat-message__content">{message.content}</p>
+                      ) : null}
+
+                      {visibleUiBlocks.length > 0 ? (
+                        <JsonUiRenderer
+                          blocks={visibleUiBlocks}
+                          userRole={user.role}
+                          onSelectPrompt={(prompt) => {
+                            submitMessage(prompt);
+                          }}
+                          onActionResolved={(response) => {
+                            handleActionResolved(activeThread.id, response);
+                          }}
                         />
                       ) : null}
-                      <time>{message.createdAtLabel}</time>
-                    </div>
 
-                    {message.content && !alertBlockWithSameText ? (
-                      <p className="chat-message__content">{message.content}</p>
-                    ) : null}
+                      {message.openPanel ? (
+                        <InlineChatSurface
+                          directive={message.openPanel}
+                          userRole={user.role}
+                          summaryText={message.assistant === 'A8' ? message.content : undefined}
+                          defaultExpanded={isLatestSurface}
+                          onSelectPrompt={(prompt) => {
+                            submitMessage(prompt);
+                          }}
+                        />
+                      ) : null}
 
-                    {visibleUiBlocks.length > 0 ? (
-                      <JsonUiRenderer
-                        blocks={visibleUiBlocks}
-                        userRole={user.role}
-                        onSelectPrompt={(prompt) => {
-                          submitMessage(prompt);
-                        }}
-                        onActionResolved={(response) => {
-                          handleActionResolved(activeThread.id, response);
-                        }}
-                      />
-                    ) : null}
-
-                    {message.openPanel ? (
-                      <InlineChatSurface
-                        directive={message.openPanel}
-                        userRole={user.role}
-                        summaryText={message.assistant === 'A8' ? message.content : undefined}
-                        onSelectPrompt={(prompt) => {
-                          submitMessage(prompt);
-                        }}
-                      />
-                    ) : null}
-
-                    {message.role === 'assistant' && message.conversationId ? (
-                      <MessageFeedbackControls
-                        conversationId={message.conversationId}
-                        runId={message.runId}
-                      />
-                    ) : null}
-                  </article>
-                );
-              })}
+                      {message.role === 'assistant' && message.conversationId ? (
+                        <MessageFeedbackControls
+                          conversationId={message.conversationId}
+                          runId={message.runId}
+                        />
+                      ) : null}
+                    </article>
+                  );
+                });
+              })()}
 
               {chatMutation.isPending ? (
                 <div className="ai-thinking" role="status" aria-live="polite">
