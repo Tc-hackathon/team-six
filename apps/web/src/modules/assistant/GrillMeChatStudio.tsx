@@ -29,6 +29,8 @@ function readStringList(value: PanelParamValue | undefined): string[] {
 
 export interface GrillMeChatStudioProps {
   directive: OpenPanelDirective;
+  isLocked?: boolean;
+  isAnswered?: boolean;
   onSelectPrompt?: (prompt: string) => void;
 }
 
@@ -37,7 +39,12 @@ export interface GrillMeChatStudioProps {
  * Combine saisie de texte libre + suggestions rapides contextuelles + challenges Nassim
  * + bascule inline vers le formulaire complet (`ManagerDemandeDrawer`) sans quitter le chat.
  */
-export function GrillMeChatStudio({ directive, onSelectPrompt }: GrillMeChatStudioProps) {
+export function GrillMeChatStudio({
+  directive,
+  isLocked = false,
+  isAnswered = false,
+  onSelectPrompt,
+}: GrillMeChatStudioProps) {
   const params = directive.params;
   const isGrillMode = params.grill_mode === true;
   const isReady = params.grill_ready === true;
@@ -46,6 +53,10 @@ export function GrillMeChatStudio({ directive, onSelectPrompt }: GrillMeChatStud
     isGrillMode && !isReady ? 'grill' : 'form',
   );
   const [freeReply, setFreeReply] = useState('');
+  const [localAnswered, setLocalAnswered] = useState(false);
+
+  const isStepAnswered = isAnswered || localAnswered;
+  const controlsDisabled = isLocked || isStepAnswered;
 
   const intitule =
     typeof params.intitule === 'string' && params.intitule.trim().length > 0
@@ -113,7 +124,8 @@ export function GrillMeChatStudio({ directive, onSelectPrompt }: GrillMeChatStud
 
   function submitFreeReply() {
     const cleaned = freeReply.trim();
-    if (!cleaned || !onSelectPrompt) return;
+    if (!cleaned || !onSelectPrompt || controlsDisabled) return;
+    setLocalAnswered(true);
     onSelectPrompt(cleaned);
     setFreeReply('');
   }
@@ -168,7 +180,9 @@ export function GrillMeChatStudio({ directive, onSelectPrompt }: GrillMeChatStud
             role="tab"
             aria-selected={activeTab === 'form'}
             className={`grill-studio__tab${activeTab === 'form' ? ' is-active' : ''}`}
+            disabled={isStepAnswered && isGrillMode}
             onClick={() => {
+              if (isStepAnswered && isGrillMode) return;
               setActiveTab('form');
             }}
           >
@@ -201,7 +215,17 @@ export function GrillMeChatStudio({ directive, onSelectPrompt }: GrillMeChatStud
               <p className="grill-studio__section-label">Question en cours</p>
               <p className="grill-studio__focus-question">{activeQuestion}</p>
 
-              {onSelectPrompt ? (
+              {isStepAnswered ? (
+                <p className="grill-studio__answered-note" role="status">
+                  <CheckCircleIcon size={13} />
+                  <span>
+                    Réponse enregistrée — cette étape est verrouillée. Poursuivez dans le message
+                    le plus récent ci-dessous.
+                  </span>
+                </p>
+              ) : null}
+
+              {onSelectPrompt && !isStepAnswered ? (
                 <form className="grill-studio__free-form" onSubmit={handleFreeFormSubmit}>
                   <label className="sr-only" htmlFor={`grill-free-input-${String(grillTurn)}`}>
                     Votre réponse libre pour la demande guidée
@@ -212,6 +236,7 @@ export function GrillMeChatStudio({ directive, onSelectPrompt }: GrillMeChatStud
                     rows={2}
                     placeholder="Saisissez votre réponse libre ici (ex. Création de 2 postes à Oran, intitulé exact, missions ou critères)…"
                     value={freeReply}
+                    disabled={controlsDisabled}
                     onChange={(event) => {
                       setFreeReply(event.target.value);
                     }}
@@ -224,7 +249,7 @@ export function GrillMeChatStudio({ directive, onSelectPrompt }: GrillMeChatStud
                     <button
                       type="submit"
                       className="btn btn--primary btn--sm"
-                      disabled={!freeReply.trim()}
+                      disabled={controlsDisabled || !freeReply.trim()}
                     >
                       <SendIcon size={13} />
                       <span>Envoyer ma réponse</span>
@@ -242,7 +267,10 @@ export function GrillMeChatStudio({ directive, onSelectPrompt }: GrillMeChatStud
                         key={choice}
                         type="button"
                         className="grill-studio__choice-btn"
+                        disabled={controlsDisabled}
                         onClick={() => {
+                          if (controlsDisabled) return;
+                          setLocalAnswered(true);
                           onSelectPrompt(choice);
                         }}
                       >
@@ -363,7 +391,9 @@ export function GrillMeChatStudio({ directive, onSelectPrompt }: GrillMeChatStud
             <button
               type="button"
               className="btn btn--primary btn--sm"
+              disabled={isStepAnswered}
               onClick={() => {
+                if (isStepAnswered) return;
                 setActiveTab('form');
               }}
             >

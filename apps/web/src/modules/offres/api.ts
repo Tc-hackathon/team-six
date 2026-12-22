@@ -5,6 +5,7 @@ import { apiGet, apiPost } from '@/shared/api/http';
 import {
   type CabinetListRead,
   type DiffusionStrategyCreatePayload,
+  type OffreCreatePayload,
   type OffreDetailRead,
   type OffreListRead,
   type OffreStatus,
@@ -12,6 +13,7 @@ import {
   type ValiderStrategiePayload,
   cabinetListReadSchema,
   diffusionStrategyCreateSchema,
+  offreCreateSchema,
   offreDetailReadSchema,
   offreListReadSchema,
   offreVersionCreateSchema,
@@ -139,12 +141,33 @@ export function postProposeStrategie(
   );
 }
 
+export function postCreateOffre(
+  demandeId: number,
+  payload: OffreCreatePayload,
+): Promise<OffreDetailRead> {
+  const validated = offreCreateSchema.parse(payload);
+  return apiPost(`/demandes/${String(demandeId)}/offres`, validated, offreDetailReadSchema);
+}
+
 export function postCreateOffreVersion(
   offreId: number,
   payload: OffreVersionCreatePayload,
 ): Promise<OffreDetailRead> {
   const validated = offreVersionCreateSchema.parse(payload);
   return apiPost(`/offres/${String(offreId)}/versions`, validated, offreDetailReadSchema);
+}
+
+export function useCreateOffreMutation(demandeId: number) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (payload: OffreCreatePayload) => postCreateOffre(demandeId, payload),
+    onSuccess: (created) => {
+      queryClient.setQueryData(offresKeys.detail(created.id), created);
+      void queryClient.invalidateQueries({ queryKey: offresKeys.all });
+      void queryClient.invalidateQueries({ queryKey: ['demandes'] });
+      void queryClient.invalidateQueries({ queryKey: ['audit'] });
+    },
+  });
 }
 
 export function useCabinetsQuery(enabled = true) {

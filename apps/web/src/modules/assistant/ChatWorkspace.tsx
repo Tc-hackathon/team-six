@@ -268,16 +268,34 @@ export function ChatWorkspace({
     }
   }, [pendingChatPrompt]);
 
+  const messageCount = activeThread?.messages.length ?? 0;
+  const activeThreadId = activeThread?.id ?? null;
+  const prevScrollStateRef = useRef<{ threadId: string | null; count: number }>({
+    threadId: null,
+    count: 0,
+  });
+
   useEffect(() => {
-    const endNode = messagesEndRef.current;
-    if (
-      activeThread &&
-      activeThread.messages.length > 0 &&
-      typeof endNode?.scrollIntoView === 'function'
-    ) {
-      endNode.scrollIntoView({ behavior: 'smooth' });
+    const prev = prevScrollStateRef.current;
+    prevScrollStateRef.current = { threadId: activeThreadId, count: messageCount };
+
+    // Ne fait défiler que lors d'un nouveau message dans le même fil — jamais lors d'un
+    // rafraîchissement ou pendant que l'utilisateur remplit un formulaire inline dans le chat.
+    if (prev.threadId !== activeThreadId || messageCount <= prev.count) {
+      return;
     }
-  }, [activeThread, chatMutation.isPending]);
+    const activeEl = document.activeElement;
+    if (
+      activeEl instanceof HTMLElement &&
+      activeEl.closest('.inline-chat-surface, form.drh-form, form.grill-studio__free-form')
+    ) {
+      return;
+    }
+    const endNode = messagesEndRef.current;
+    if (typeof endNode?.scrollIntoView === 'function') {
+      endNode.scrollIntoView({ behavior: 'smooth', block: 'end' });
+    }
+  }, [activeThreadId, messageCount]);
 
   function submitMessage(rawText: string) {
     const text = rawText.trim();
@@ -473,6 +491,10 @@ export function ChatWorkspace({
                     message.openPanel?.panel_id === 'demande_form' &&
                     message.openPanel.params.grill_mode === true;
                   const isLatestSurface = messageIndex === latestSurfaceIndex;
+                  const isAnsweredTurn = activeThread.messages
+                    .slice(messageIndex + 1)
+                    .some((nextMsg) => nextMsg.role === 'user');
+                  const isTurnLocked = isAnsweredTurn || chatMutation.isPending;
 
                   const visibleUiBlocks = (message.uiBlocks ?? []).filter((block) => {
                     if (typeof block !== 'object' || block === null || !('type' in block)) {
@@ -522,7 +544,10 @@ export function ChatWorkspace({
                         <JsonUiRenderer
                           blocks={visibleUiBlocks}
                           userRole={user.role}
+                          isLocked={isTurnLocked}
+                          isAnswered={isAnsweredTurn}
                           onSelectPrompt={(prompt) => {
+                            if (isTurnLocked) return;
                             submitMessage(prompt);
                           }}
                           onActionResolved={(response) => {
@@ -537,7 +562,10 @@ export function ChatWorkspace({
                           userRole={user.role}
                           summaryText={message.assistant === 'A8' ? message.content : undefined}
                           defaultExpanded={isLatestSurface}
+                          isLocked={isTurnLocked}
+                          isAnswered={isAnsweredTurn}
                           onSelectPrompt={(prompt) => {
+                            if (isTurnLocked) return;
                             submitMessage(prompt);
                           }}
                         />

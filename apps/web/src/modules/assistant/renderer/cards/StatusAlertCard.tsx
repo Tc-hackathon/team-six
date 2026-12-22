@@ -1,6 +1,9 @@
+import { useState } from 'react';
+
 import {
   AlertTriangleIcon,
   ArrowRightIcon,
+  CheckCircleIcon,
   HelpCircleIcon,
   ShieldIcon,
   XCircleIcon,
@@ -34,10 +37,19 @@ function AlertIcon({
 
 export interface StatusAlertCardViewProps {
   props: StatusAlertCardProps;
+  isLocked?: boolean;
+  isAnswered?: boolean;
   onSelectPrompt?: (prompt: string) => void;
 }
 
-export function StatusAlertCard({ props, onSelectPrompt }: StatusAlertCardViewProps) {
+export function StatusAlertCard({
+  props,
+  isLocked = false,
+  isAnswered = false,
+  onSelectPrompt,
+}: StatusAlertCardViewProps) {
+  const [selectedChoice, setSelectedChoice] = useState<string | null>(null);
+  const choicesDisabled = isLocked || isAnswered || selectedChoice !== null;
   const toneClass =
     props.code === 'FORBIDDEN' || props.severity === 'error'
       ? 'ai-card--alert-error'
@@ -73,15 +85,21 @@ export function StatusAlertCard({ props, onSelectPrompt }: StatusAlertCardViewPr
             <button
               key={choice}
               type="button"
-              className="btn btn--secondary btn--sm"
+              className={`btn btn--secondary btn--sm${selectedChoice === choice ? ' is-selected' : ''}`}
+              disabled={choicesDisabled}
               onClick={() => {
+                if (choicesDisabled) return;
+                setSelectedChoice(choice);
                 onSelectPrompt?.(choice);
               }}
             >
               <span>{choice}</span>
-              <ArrowRightIcon size={13} />
+              {selectedChoice === choice ? <CheckCircleIcon size={13} /> : <ArrowRightIcon size={13} />}
             </button>
           ))}
+          {isAnswered || selectedChoice !== null ? (
+            <span className="inline-chat-surface__locked-badge">Réponse envoyée</span>
+          ) : null}
         </div>
       ) : null}
 

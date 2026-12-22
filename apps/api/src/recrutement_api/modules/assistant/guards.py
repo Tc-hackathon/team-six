@@ -34,10 +34,19 @@ _UNSAFE_HTML_RE = re.compile(
     r"<\s*(script|iframe|object|embed|style|svg)\b|on[a-z]+\s*=|javascript\s*:",
     re.IGNORECASE,
 )
+_UNSAFE_HTML_BLOCK_RE = re.compile(
+    r"<\s*(script|iframe|object|embed|style|svg)\b[^>]*>.*?<\s*/\s*\1\s*>",
+    re.IGNORECASE | re.DOTALL,
+)
+_UNSAFE_HTML_TAG_RE = re.compile(
+    r"<\s*/?\s*(script|iframe|object|embed|style|svg)\b[^>]*>",
+    re.IGNORECASE,
+)
+_UNSAFE_URI_RE = re.compile(r"(?:javascript|vbscript|data)\s*:", re.IGNORECASE)
 _JSON_FENCE_RE = re.compile(r"^```(?:json)?\s*(.*?)\s*```$", re.DOTALL | re.IGNORECASE)
 _WHITESPACE_RE = re.compile(r"\s+")
-_DATA_TAG_OPEN = "<DATA_BLOCK"
-_DATA_TAG_CLOSE = "</DATA_BLOCK>"
+_DATA_TAG_OPEN_RE = re.compile(r"<\s*DATA_BLOCK\b", re.IGNORECASE)
+_DATA_TAG_CLOSE_RE = re.compile(r"<\s*/\s*DATA_BLOCK\s*>", re.IGNORECASE)
 
 
 class StructuredOutputError(Exception):
@@ -58,13 +67,12 @@ class StructuredOutputError(Exception):
 def delimit_untrusted_data(content: str, *, label: str = "DONNEES_NON_FIABLES") -> str:
     """Encapsule un texte non fiable (message, CV, page web) comme donnée inerte.
 
-    Neutralise toute balise de fermeture `<DATA_BLOCK` / `</DATA_BLOCK>` présente dans
-    le contenu afin d'empêcher l'évasion du bloc de données.
+    Neutralise toute balise d'ouverture ou de fermeture `<DATA_BLOCK` / `</DATA_BLOCK>`
+    quelle que soit la casse ou les espaces afin d'empêcher l'évasion du bloc de données.
     """
     safe_label = re.sub(r"[^A-Za-z0-9_:-]", "_", label.strip()) or "DONNEES_NON_FIABLES"
-    neutralized = content.replace(_DATA_TAG_CLOSE, "[/DATA_BLOCK]").replace(
-        _DATA_TAG_OPEN, "[DATA_BLOCK"
-    )
+    neutralized = _DATA_TAG_CLOSE_RE.sub("[/DATA_BLOCK]", content)
+    neutralized = _DATA_TAG_OPEN_RE.sub("[DATA_BLOCK", neutralized)
     return f'<DATA_BLOCK label="{safe_label}">\n{neutralized}\n</DATA_BLOCK>'
 
 
@@ -108,6 +116,14 @@ def build_three_block_prompt(
 def contains_unsafe_html(text: str) -> bool:
     """Détecte la présence de balises/attributs HTML dangereux (défense en profondeur)."""
     return bool(_UNSAFE_HTML_RE.search(text))
+
+
+def strip_unsafe_html(text: str) -> str:
+    """Neutralise les balises actives (`<script>`, `<iframe>`, etc.) et schémas `javascript:`."""
+    cleaned = _UNSAFE_HTML_BLOCK_RE.sub("", text)
+    cleaned = _UNSAFE_HTML_TAG_RE.sub("", cleaned)
+    cleaned = _UNSAFE_URI_RE.sub("[blocked-uri]:", cleaned)
+    return cleaned.strip()
 
 
 # ---------------------------------------------------------------------------

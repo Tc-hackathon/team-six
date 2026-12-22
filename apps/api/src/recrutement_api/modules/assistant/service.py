@@ -34,6 +34,7 @@ from recrutement_api.modules.assistant.graphs.router_graph import (
     EtatRouteur,
     build_a0_router_graph,
 )
+from recrutement_api.modules.assistant.guards import contains_unsafe_html, strip_unsafe_html
 from recrutement_api.modules.assistant.llm import disable_external_tracing
 from recrutement_api.modules.assistant.logging_service import (
     LocalRunLogCallbackHandler,
@@ -242,6 +243,8 @@ def handle_chat(
     raw_panel = result.get("open_panel")
     open_panel = OpenPanelDirective.model_validate(raw_panel) if raw_panel is not None else None
     reply_message = result.get("reply_message", "")
+    if reply_message and contains_unsafe_html(reply_message):
+        reply_message = strip_unsafe_html(reply_message)
 
     assistant_msg = Message(
         conversation_id=conversation.id,
@@ -453,7 +456,7 @@ def get_run_detail(
         )
 
     owner_ids = {row.user_id for row in logs}
-    if context.role != "drh" and context.user_id not in owner_ids:
+    if context.role not in ("drh", "admin") and context.user_id not in owner_ids:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="Accès refusé aux traces d'un autre utilisateur.",

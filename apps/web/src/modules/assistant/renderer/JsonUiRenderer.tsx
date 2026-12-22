@@ -14,6 +14,8 @@ import { StatusAlertCard } from './cards/StatusAlertCard';
 export interface JsonUiRendererProps {
   blocks: readonly unknown[];
   userRole: UserRole;
+  isLocked?: boolean;
+  isAnswered?: boolean;
   onSelectPrompt?: (prompt: string) => void;
   onActionResolved?: (response: ActionApprovalResponse) => void;
 }
@@ -28,6 +30,8 @@ export interface JsonUiRendererProps {
 export function JsonUiRenderer({
   blocks,
   userRole,
+  isLocked = false,
+  isAnswered = false,
   onSelectPrompt,
   onActionResolved,
 }: JsonUiRendererProps) {
@@ -99,6 +103,8 @@ export function JsonUiRenderer({
               <StatusAlertCard
                 key={`alert-${block.props.code}-${String(index)}`}
                 props={block.props}
+                isLocked={isLocked}
+                isAnswered={isAnswered}
                 onSelectPrompt={onSelectPrompt}
               />
             );
