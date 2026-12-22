@@ -1163,3 +1163,177 @@ def test_a4_interop_with_ai01_agent_user_context_and_be07_abac(
     assert final_state["status"] == "NOT_FOUND"
     assert final_state["perimetre"] == []
     assert final_state["passages"] == []
+
+
+def test_local_hash_embeddings_multilingual_morphology_and_noise_separation() -> None:
+    """Vérifie la qualité des embeddings locaux FR/EN/AR (accents, racines, bigrammes, bruit)."""
+    from recrutement_api.modules.assistant.llm import LocalHashEmbeddings
+
+    emb = LocalHashEmbeddings()
+
+    def _cosine(a: list[float], b: list[float]) -> float:
+        return sum(x * y for x, y in zip(a, b, strict=True))
+
+    q = emb.embed_query("projets bancaires Power BI SQL")
+    assert len(q) == EMBEDDING_DIMENSION
+    assert abs(_cosine(q, q) - 1.0) < 1e-4
+
+    v_strong = emb.embed_documents(
+        [
+            "Data Analyst chez Société Générale Algérie. Secteur bancaire : "
+            "tableaux de bord Power BI et requêtes SQL risque crédit."
+        ]
+    )[0]
+    v_ux = emb.embed_documents(
+        ["Designer UX UI Figma prototypage maquettes mobiles et tests utilisateurs."]
+    )[0]
+    v_arabic = emb.embed_documents(["محللة بيانات في القطاع البنكي Power BI SQL"])[0]
+
+    # Forte séparation signal pertinent vs CV hors sujet
+    assert _cosine(q, v_strong) >= emb.recommended_min_similarity
+    assert _cosine(q, v_ux) < 0.05
+    assert _cosine(q, v_strong) > _cosine(q, v_ux) * 5
+    # Support arabe non dégénéré
+    assert _cosine(q, v_arabic) >= emb.recommended_min_similarity
+    # Pliage des accents + racines morphologiques (banque <-> bancaire, développeur <-> developpeur)
+    v_fr_accents = emb.embed_query("développeur bancaire")
+    v_no_accents = emb.embed_query("developpeur banque")
+    assert _cosine(v_fr_accents, v_no_accents) > 0.45
+
+
+def test_a4_strict_token_budget_caps_many_cvs_and_preserves_citation_grounding() -> None:
+    """Avec 30 passages longs sur 20 CV, le budget tokens borne strictement l'entrée LLM."""
+    from recrutement_api.modules.assistant.graphs.rag_workflow import (
+        MAX_CHUNKS_PER_CANDIDATE_IN_PROMPT,
+        MAX_PASSAGES_IN_PROMPT,
+        MAX_PRIMARY_CANDIDATES_IN_PROMPT,
+        MAX_TOTAL_RAG_CONTEXT_CHARS,
+        MAX_WEAK_CANDIDATES_IN_PROMPT,
+        select_passages_for_llm_budget,
+    )
+
+    long_tail = " Réalisation de tableaux de bord et requêtes analytiques mensuelles." * 22
+    passages: list[Passage] = []
+    chunk_counter = 1
+    # 15 candidats principaux x 2 longs chunks = 30 passages (> 1 500 car. chacun)
+    for idx in range(15):
+        cid = 1000 + idx
+        for part in range(2):
+            passages.append(
+                Passage(
+                    chunk_id=chunk_counter,
+                    document_id=5000 + idx,
+                    candidature_id=cid,
+                    offre_id=142,
+                    canal_source="PLATEFORME",
+                    section="experiences",
+                    page_start=1,
+                    extrait=(
+                        f"Data Analyst bancaire #{idx} partie {part} — Power BI et SQL." + long_tail
+                    ),
+                    score=0.05 - (chunk_counter * 0.0005),
+                    match_kind="primary",
+                )
+            )
+            chunk_counter += 1
+    # + 5 mentions faibles
+    for w_idx in range(5):
+        passages.append(
+            Passage(
+                chunk_id=chunk_counter,
+                document_id=6000 + w_idx,
+                candidature_id=2000 + w_idx,
+                offre_id=142,
+                canal_source="PLATEFORME",
+                section="formations",
+                page_start=1,
+                extrait=f"Formation Power BI de 2 jours #{w_idx}." + long_tail,
+                score=0.01,
+                match_kind="weak_mention",
+            )
+        )
+        chunk_counter += 1
+
+    budget = select_passages_for_llm_budget(passages)
+
+    assert len(budget.selected_passages) <= MAX_PASSAGES_IN_PROMPT
+    assert budget.primary_candidates <= MAX_PRIMARY_CANDIDATES_IN_PROMPT
+    assert budget.weak_candidates <= MAX_WEAK_CANDIDATES_IN_PROMPT
+    assert budget.total_chars <= MAX_TOTAL_RAG_CONTEXT_CHARS
+    assert budget.dropped_passages_count > 20
+    assert budget.truncated_passages_count >= 1
+
+    per_cand: dict[int, int] = {}
+    orig_by_id = {p.chunk_id: p for p in passages}
+    for sel in budget.selected_passages:
+        per_cand[sel.candidature_id] = per_cand.get(sel.candidature_id, 0) + 1
+        # Chaque extrait tronqué reste un préfixe verbatim exact de l'original
+        assert orig_by_id[sel.chunk_id].extrait.startswith(sel.extrait)
+    assert all(count <= MAX_CHUNKS_PER_CANDIDATE_IN_PROMPT for count in per_cand.values())
+
+    # Une citation copiée depuis un extrait tronqué passe toujours verify_rag_citations
+    first = budget.selected_passages[0]
+    reponse = ReponseRAG(
+        resume="Candidat retenu.",
+        candidats_retenus=[
+            CandidatRetenu(
+                candidature_id=first.candidature_id,
+                justification="Expérience Power BI banque vérifiée.",
+                citations=[
+                    CitationRAG(
+                        document_id=first.document_id,
+                        chunk_id=first.chunk_id,
+                        candidature_id=first.candidature_id,
+                        extrait=first.extrait[:120],
+                        canal_source=first.canal_source,
+                    )
+                ],
+            )
+        ],
+    )
+    check = verify_rag_citations(reponse, passages)
+    assert check.is_valid is True
+    assert check.removed_citations == []
+
+
+def test_retriever_max_chunks_per_candidate_diversifies_candidates_in_sql(
+    pg_rag_dataset: tuple[Session, dict[str, int], SemanticDeterministicEmbedder],
+) -> None:
+    """Vérifie que `max_chunks_per_candidate=2` empêche un CV verbeux d'écraser les autres."""
+    session, _chunk_ids, embedder = pg_rag_dataset
+    now = datetime.now(UTC)
+
+    for idx in range(8):
+        contenu = f"Projet bancaire Power BI numéro {idx} avec tableaux de bord SQL crédit."
+        vec = embedder.embed_documents([contenu])[0]
+        session.execute(
+            sa.insert(DocumentChunk).values(
+                document_id=920005,
+                offre_id=142,
+                candidature_id=605,
+                canal_source="INTERNE",
+                section="experiences",
+                chunk_index=idx,
+                page_start=1,
+                page_end=1,
+                contenu=contenu,
+                embedding=vec,
+                tsv=func.to_tsvector("french", contenu),
+                created_at=now,
+            )
+        )
+    session.commit()
+
+    diversified = search_documents(
+        session,
+        RequeteRAG(texte="Power BI bancaire SQL"),
+        allowed_candidature_ids=[601, 605],
+        embedder=embedder,
+        limit=DEFAULT_TOP_K,
+        max_chunks_per_candidate=2,
+    )
+
+    cand_605_count = sum(1 for p in diversified if p.candidature_id == 605)
+    cand_601_count = sum(1 for p in diversified if p.candidature_id == 601)
+    assert cand_605_count <= 2
+    assert cand_601_count >= 1

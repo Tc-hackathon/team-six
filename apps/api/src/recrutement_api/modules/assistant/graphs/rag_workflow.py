@@ -75,6 +75,31 @@ ALLOWED_RAG_ROLES: frozenset[str] = frozenset(
 MAX_CITATION_RETRIES = 1
 MAX_SCHEMA_RETRIES = 1
 
+# Budget strict d'entrée LLM pour la synthèse A4 : empêche d'injecter trop de CV/tokens même
+# lorsqu'une offre contient 300+ candidatures indexées en base PostgreSQL.
+MAX_PASSAGES_IN_PROMPT = 8
+MAX_PRIMARY_CANDIDATES_IN_PROMPT = 6
+MAX_WEAK_CANDIDATES_IN_PROMPT = 3
+MAX_CHUNKS_PER_CANDIDATE_IN_PROMPT = 2
+MAX_PASSAGE_CHARS_IN_PROMPT = 750
+MAX_EXPERIENCES_PER_PASSAGE_IN_PROMPT = 4
+MAX_TOTAL_RAG_CONTEXT_CHARS = 5400
+
+
+@dataclass(frozen=True, slots=True)
+class RagPromptBudget:
+    """Bilan du budget contexte/tokens appliqué avant appel du LLM de synthèse A4."""
+
+    selected_passages: tuple[Passage, ...]
+    total_retrieved: int
+    unique_candidates: int
+    primary_candidates: int
+    weak_candidates: int
+    total_chars: int
+    estimated_tokens: int
+    truncated_passages_count: int
+    dropped_passages_count: int
+
 
 class RagWorkflowError(RuntimeError):
     """Erreur racine du workflow RAG A4."""
@@ -737,27 +762,175 @@ def _build_planner_messages(question: str) -> list[BaseMessage]:
     ]
 
 
-def _format_passage_block(passage: Passage) -> str:
-    safe_text = _CLOSE_PASSAGES_RE.sub("[/passage]", passage.extrait)
+def _truncate_verbatim_prefix(text_value: str, max_chars: int) -> tuple[str, bool]:
+    """Tronque proprement un extrait en conservant un préfixe exact du texte original.
+
+    Ne modifie aucun caractère du préfixe (pas d'ellipse injectée au milieu) afin que toute
+    citation verbatim extraite par le LLM passe toujours `verify_rag_citations`.
+    """
+    if max_chars <= 0 or len(text_value) <= max_chars:
+        return text_value, False
+    head = text_value[:max_chars]
+    min_cut = max(1, int(max_chars * 0.65))
+    for sep in ("\n", ". ", "; ", " "):
+        cut_idx = head.rfind(sep)
+        if cut_idx >= min_cut:
+            trimmed = head[: cut_idx + (1 if sep == ". " else 0)].rstrip()
+            if trimmed:
+                return trimmed, True
+    return head.rstrip(), True
+
+
+def _format_passage_block(
+    passage: Passage,
+    *,
+    max_chars: int = MAX_PASSAGE_CHARS_IN_PROMPT,
+    max_experiences: int = MAX_EXPERIENCES_PER_PASSAGE_IN_PROMPT,
+) -> str:
+    clipped_text, _ = _truncate_verbatim_prefix(passage.extrait, max_chars)
+    safe_text = _CLOSE_PASSAGES_RE.sub("[/passage]", clipped_text)
     exp_lines: list[str] = []
-    for exp in passage.experiences:
-        tools_str = ", ".join(exp.outils) if exp.outils else "aucun"
-        duree_str = f"{exp.duree_mois} mois" if exp.duree_mois is not None else "inconnue"
-        exp_lines.append(
-            f"  - experience_extraite: type={exp.type} | organisation={exp.organisation or 'n/a'} "
-            f"| poste={exp.poste or 'n/a'} | secteur={exp.secteur or 'n/a'} "
-            f"| outils=[{tools_str}] | duree={duree_str}"
-        )
+    for exp in passage.experiences[:max_experiences]:
+        parts = [f"type={exp.type}"]
+        if exp.organisation:
+            parts.append(f"org={exp.organisation}")
+        if exp.poste:
+            parts.append(f"poste={exp.poste}")
+        if exp.secteur:
+            parts.append(f"secteur={exp.secteur}")
+        if exp.outils:
+            parts.append(f"outils=[{', '.join(exp.outils[:8])}]")
+        if exp.duree_mois is not None:
+            parts.append(f"duree={exp.duree_mois}m")
+        exp_lines.append("  - exp: " + " | ".join(parts))
     exp_block = ("\n" + "\n".join(exp_lines)) if exp_lines else ""
-    page_attr = str(passage.page_start) if passage.page_start is not None else ""
+    page_attr = f' page_start="{passage.page_start}"' if passage.page_start is not None else ""
     return (
         f'<passage chunk_id="{passage.chunk_id}" document_id="{passage.document_id}" '
         f'candidature_id="{passage.candidature_id}" canal_source="{passage.canal_source}" '
-        f'section="{passage.section}" page_start="{page_attr}" '
-        f'match_kind="{passage.match_kind}">\n'
+        f'section="{passage.section}"{page_attr} match_kind="{passage.match_kind}">\n'
         f"{safe_text}"
         f"{exp_block}\n"
         "</passage>"
+    )
+
+
+def select_passages_for_llm_budget(
+    passages: Sequence[Passage],
+    *,
+    single_candidature_id: int | None = None,
+    max_passages: int = MAX_PASSAGES_IN_PROMPT,
+    max_primary_candidates: int = MAX_PRIMARY_CANDIDATES_IN_PROMPT,
+    max_weak_candidates: int = MAX_WEAK_CANDIDATES_IN_PROMPT,
+    max_chunks_per_candidate: int = MAX_CHUNKS_PER_CANDIDATE_IN_PROMPT,
+    max_passage_chars: int = MAX_PASSAGE_CHARS_IN_PROMPT,
+    max_total_chars: int = MAX_TOTAL_RAG_CONTEXT_CHARS,
+) -> RagPromptBudget:
+    """Sélectionne et borne les passages envoyés au LLM de synthèse sous un budget tokens strict.
+
+    Garantit qu'même avec 300+ CV pertinents en base PostgreSQL :
+    - Au plus `max_primary_candidates` candidats principaux et `max_weak_candidates` mentions
+      faibles distinctes sont injectés dans le prompt.
+    - Au plus `max_chunks_per_candidate` passages par candidat (sauf requête ciblée sur un seul
+      `candidature_id`).
+    - Au plus `max_passages` passages et `max_total_chars` caractères au total (~1 400 tokens max).
+    - Au moins 1 passage (le meilleur) est toujours conservé dès lors que `passages` est non vide.
+    """
+    if not passages:
+        return RagPromptBudget(
+            selected_passages=(),
+            total_retrieved=0,
+            unique_candidates=0,
+            primary_candidates=0,
+            weak_candidates=0,
+            total_chars=0,
+            estimated_tokens=0,
+            truncated_passages_count=0,
+            dropped_passages_count=0,
+        )
+
+    effective_per_candidate = (
+        max_passages if single_candidature_id is not None else max(1, max_chunks_per_candidate)
+    )
+    primary_pool = [p for p in passages if p.match_kind == "primary"]
+    weak_pool = [p for p in passages if p.match_kind == "weak_mention"]
+
+    selected: list[Passage] = []
+    primary_cands: set[int] = set()
+    weak_cands: set[int] = set()
+    per_candidate_count: dict[int, int] = {}
+    total_chars = 0
+    truncated_count = 0
+
+    def _try_add(passage: Passage, *, is_weak: bool) -> bool:
+        nonlocal total_chars, truncated_count
+        if len(selected) >= max_passages:
+            return False
+
+        cid = passage.candidature_id
+        if per_candidate_count.get(cid, 0) >= effective_per_candidate:
+            return False
+
+        if is_weak:
+            if cid not in weak_cands and len(weak_cands) >= max_weak_candidates:
+                return False
+        else:
+            if cid not in primary_cands and len(primary_cands) >= max_primary_candidates:
+                return False
+
+        clipped_text, was_truncated = _truncate_verbatim_prefix(passage.extrait, max_passage_chars)
+        candidate_passage = (
+            passage.model_copy(update={"extrait": clipped_text}) if was_truncated else passage
+        )
+        block = _format_passage_block(candidate_passage, max_chars=max_passage_chars)
+        added_chars = len(block) + (1 if selected else 0)
+
+        if selected and total_chars + added_chars > max_total_chars:
+            return False
+
+        selected.append(candidate_passage)
+        per_candidate_count[cid] = per_candidate_count.get(cid, 0) + 1
+        if is_weak:
+            weak_cands.add(cid)
+        else:
+            primary_cands.add(cid)
+        total_chars += added_chars
+        if was_truncated:
+            truncated_count += 1
+        return True
+
+    # Réserve jusqu'à 2 emplacements aux mentions faibles si présentes afin de les documenter
+    # explicitement dans `mentions_faibles_ecartees` sans évincer les profils principaux.
+    reserved_weak_slots = min(len(weak_pool), 2) if primary_pool else 0
+    primary_slot_cap = max(1, max_passages - reserved_weak_slots)
+
+    for passage in primary_pool:
+        if len(selected) >= primary_slot_cap:
+            break
+        _try_add(passage, is_weak=False)
+
+    for passage in weak_pool:
+        _try_add(passage, is_weak=True)
+
+    # Si des emplacements restent disponibles (peu de mentions faibles), complète avec primary.
+    selected_chunk_ids = {p.chunk_id for p in selected}
+    for passage in primary_pool:
+        if passage.chunk_id in selected_chunk_ids:
+            continue
+        if _try_add(passage, is_weak=False):
+            selected_chunk_ids.add(passage.chunk_id)
+
+    unique_candidates = len(primary_cands | weak_cands)
+    return RagPromptBudget(
+        selected_passages=tuple(selected),
+        total_retrieved=len(passages),
+        unique_candidates=unique_candidates,
+        primary_candidates=len(primary_cands),
+        weak_candidates=len(weak_cands),
+        total_chars=total_chars,
+        estimated_tokens=max(1, total_chars // 4) if total_chars > 0 else 0,
+        truncated_passages_count=truncated_count,
+        dropped_passages_count=max(0, len(passages) - len(selected)),
     )
 
 
@@ -767,9 +940,21 @@ def _build_answer_messages(
     requete: RequeteRAG | None,
     passages: Sequence[Passage],
     previous_errors: Sequence[str],
+    budget: RagPromptBudget | None = None,
 ) -> list[BaseMessage]:
+    active_budget = (
+        budget
+        if budget is not None
+        else select_passages_for_llm_budget(
+            passages,
+            single_candidature_id=requete.candidature_id if requete is not None else None,
+        )
+    )
     safe_question = _CLOSE_USER_Q_RE.sub("[/user_question]", question.strip())
-    passages_xml = "\n".join(_format_passage_block(p) for p in passages)
+    passages_xml = "\n".join(
+        _format_passage_block(p, max_chars=MAX_PASSAGE_CHARS_IN_PROMPT)
+        for p in active_budget.selected_passages
+    )
     filters_summary = (
         f"texte='{requete.texte}', type={requete.type}, secteur={requete.secteur}, "
         f"outil={requete.outil}, duree_min={requete.duree_min}"
@@ -1087,16 +1272,17 @@ def build_a4_rag_graph(
         if requete is None or not allowed_ids:
             passages: list[Passage] = []
         else:
-            passages = retriever_fn(
-                session,
-                requete,
-                allowed_candidature_ids=allowed_ids,
-                embedder=embedder,
-                limit=top_k,
-                rrf_k=rrf_k,
-                min_vector_similarity=min_vector_similarity,
-                include_weak_mentions=True,
-            )
+            retriever_kwargs: dict[str, Any] = {
+                "allowed_candidature_ids": allowed_ids,
+                "embedder": embedder,
+                "limit": top_k,
+                "rrf_k": rrf_k,
+                "min_vector_similarity": min_vector_similarity,
+                "include_weak_mentions": True,
+            }
+            if retriever_fn is search_documents and requete.candidature_id is None:
+                retriever_kwargs["max_chunks_per_candidate"] = MAX_CHUNKS_PER_CANDIDATE_IN_PROMPT
+            passages = retriever_fn(session, requete, **retriever_kwargs)
 
         primary_count = sum(1 for p in passages if p.match_kind == "primary")
         weak_count = sum(1 for p in passages if p.match_kind == "weak_mention")
@@ -1192,11 +1378,16 @@ def build_a4_rag_graph(
         previous_errors = state.get("erreurs_verification", [])
 
         answer_llm = llm_smart if llm_smart is not None else _resolve_default_llm("smart")
+        budget = select_passages_for_llm_budget(
+            passages,
+            single_candidature_id=requete.candidature_id if requete is not None else None,
+        )
         messages = _build_answer_messages(
             question=question,
             requete=requete,
             passages=passages,
             previous_errors=previous_errors,
+            budget=budget,
         )
         reponse = _invoke_structured(
             answer_llm,
@@ -1211,7 +1402,10 @@ def build_a4_rag_graph(
             summary=(
                 f"Réponse sourcée générée (tentative {essais + 1}) : "
                 f"{len(reponse.candidats_retenus)} candidat(s) retenu(s), "
-                f"{len(reponse.mentions_faibles_ecartees)} mention(s) faible(s) écartée(s)."
+                f"{len(reponse.mentions_faibles_ecartees)} mention(s) faible(s) écartée(s) · "
+                f"budget contexte {len(budget.selected_passages)}/{budget.total_retrieved} "
+                f"passages ({budget.unique_candidates} candidat(s), "
+                f"{budget.total_chars} car. ≈ {budget.estimated_tokens} tok)."
             ),
             duration_ms=_elapsed_ms(started),
         )
