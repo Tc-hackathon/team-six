@@ -97,6 +97,16 @@ ROLE_ACTIONS: dict[InternalRole, frozenset[ActionCode]] = {
     "evaluateur": frozenset({"declarer_indisponibilite", "reprogrammer_entretien"}),
     "manager": frozenset(),
     "drh": frozenset(),
+    "admin": frozenset(
+        {
+            "reprogrammer_entretien",
+            "annuler_entretien",
+            "declarer_indisponibilite",
+            "transition_candidature",
+            "demander_avis_manager",
+            "relancer_evaluateur",
+        }
+    ),
 }
 
 ACTION_TO_TOOL_NAME: dict[ActionCode, str] = {

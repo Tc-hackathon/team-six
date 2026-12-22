@@ -34,7 +34,7 @@ from recrutement_api.modules.assistant.schemas import (
     StatusAlertCardProps,
 )
 
-A2_ALLOWED_ROLES: frozenset[str] = frozenset({"recruteur", "drh"})
+A2_ALLOWED_ROLES: frozenset[str] = frozenset({"recruteur", "drh", "admin"})
 MAX_OFFER_RETRIES = 2
 
 

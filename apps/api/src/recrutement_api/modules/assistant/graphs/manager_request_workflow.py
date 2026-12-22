@@ -47,7 +47,7 @@ from recrutement_api.modules.assistant.schemas import (
     StatusAlertCardProps,
 )
 
-A1_ALLOWED_ROLES: frozenset[str] = frozenset({"manager", "drh"})
+A1_ALLOWED_ROLES: frozenset[str] = frozenset({"manager", "drh", "admin"})
 _WHITESPACE_RE = re.compile(r"\s+")
 _EXP_YEARS_RE = re.compile(r"(\d+)\s*ans?", re.IGNORECASE)
 _INTERNAL_TOOL_KEYWORDS: tuple[str, ...] = (

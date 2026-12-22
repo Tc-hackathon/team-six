@@ -37,7 +37,7 @@ from recrutement_api.modules.assistant.schemas import (
     StrategySource,
 )
 
-A3_ALLOWED_ROLES: frozenset[str] = frozenset({"recruteur", "drh"})
+A3_ALLOWED_ROLES: frozenset[str] = frozenset({"recruteur", "drh", "admin"})
 MAX_A3_CALLS = 12
 REQUIRED_AXES: tuple[Literal["marche", "secteur", "localisation", "canaux"], ...] = (
     "marche",

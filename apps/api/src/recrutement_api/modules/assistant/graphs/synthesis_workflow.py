@@ -53,7 +53,7 @@ from recrutement_api.modules.assistant.schemas import (
     StatusAlertCardProps,
 )
 
-A8_ALLOWED_ROLES: frozenset[str] = frozenset({"recruteur", "drh", "manager"})
+A8_ALLOWED_ROLES: frozenset[str] = frozenset({"recruteur", "drh", "manager", "admin"})
 DIVERGENCE_SCORE_THRESHOLD = 2.0
 
 DivergenceType = Literal["ecart", "criteres_differents", "non_evalue", "version_divergence"]

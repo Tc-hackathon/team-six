@@ -41,6 +41,10 @@ services:
         sync: false
       - key: APP_PUBLIC_BASE_URL
         sync: false
+      - key: RESEND_API_KEY
+        sync: false
+      - key: RESEND_FROM_EMAIL
+        value: Doxa Recrutement <onboarding@resend.dev>
       - key: SMTP_HOST
         sync: false
       - key: SMTP_PORT
