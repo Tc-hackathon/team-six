@@ -81,6 +81,8 @@ fly apps create doxa-recrutement-web
 fly deploy --ha=false
 ```
 
+Front sur Vercel : dossier racine `apps/web`. `apps/web/vercel.json` relaie `/api` vers l'API Fly et sert la SPA sur toutes les routes.
+
 ### 3.4 Retour arrière
 
 ```sh
