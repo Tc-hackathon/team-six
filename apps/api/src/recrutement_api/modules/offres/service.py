@@ -1145,19 +1145,17 @@ def resolve_grille_version_id(
     offre_id: int | None,
     offre_version_id: int | None,
 ) -> int | None:
-    """Résout le `fiche_versions.id` figé associé à un entretien (`offre_version_id` -> grille)."""
-    if offre_version_id is not None:
-        stmt = select(OffreVersion.fiche_version_id).where(OffreVersion.id == offre_version_id)
-        if offre_id is not None:
-            stmt = stmt.where(OffreVersion.offre_id == offre_id)
-        fv_id = session.exec(stmt).first()
-        if fv_id is not None:
-            return int(fv_id)
-
+    """Résout le `fiche_versions.id` actif (grille unique du poste définie par le Manager)."""
     if offre_id is not None:
         offre = session.get(Offre, offre_id)
         if offre is not None:
             return int(offre.fiche_version_id)
+
+    if offre_version_id is not None:
+        stmt = select(OffreVersion.fiche_version_id).where(OffreVersion.id == offre_version_id)
+        fv_id = session.exec(stmt).first()
+        if fv_id is not None:
+            return int(fv_id)
 
     return None
 

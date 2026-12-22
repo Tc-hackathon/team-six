@@ -4,6 +4,7 @@ import { useSyncExternalStore } from 'react';
 export type PanelKind =
   | 'manager-demandes'
   | 'manager-nouvelle-demande'
+  | 'manager-grille-evaluation'
   | 'manager-decisions'
   | 'drh-demandes'
   | 'drh-strategies'
