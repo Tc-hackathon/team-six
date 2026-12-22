@@ -2,7 +2,7 @@
 
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query, status
 
 from recrutement_api.core.db import SessionDep
 from recrutement_api.modules.auth import (
@@ -14,16 +14,27 @@ from recrutement_api.modules.auth import (
 )
 from recrutement_api.modules.organisation import service
 from recrutement_api.modules.organisation.schemas import (
+    CompetenceCreate,
+    CompetenceRead,
+    DepartmentCreate,
     DepartmentDetailRead,
     DepartmentListRead,
+    DepartmentRead,
+    DepartmentUpdate,
     EvaluatorListRead,
     PerimetreRead,
+    UserCompetenceRead,
+    UserCompetencesUpdate,
 )
 
 router = APIRouter(prefix="/organisation", tags=["organisation"])
 me_router = APIRouter(prefix="/me", tags=["organisation"])
 
 InternalUserDep = Annotated[AuthenticatedUser, Depends(require_roles(*INTERNAL_ROLES))]
+AdminOrDrhOrgDep = Annotated[
+    AuthenticatedUser,
+    Depends(require_roles(UserRole.ADMIN, UserRole.DRH)),
+]
 EvaluatorSearchUserDep = Annotated[
     AuthenticatedUser,
     Depends(
@@ -95,6 +106,86 @@ def read_evaluateurs(
         limit=limit,
         offset=offset,
     )
+
+
+@router.post(
+    "/departments",
+    response_model=DepartmentRead,
+    status_code=status.HTTP_201_CREATED,
+    summary="Crée un département (Admin / DRH)",
+)
+def create_department(
+    payload: DepartmentCreate,
+    session: SessionDep,
+    _: AdminOrDrhOrgDep,
+) -> DepartmentRead:
+    try:
+        return service.create_department(session, payload)
+    except service.OrganisationError as exc:
+        raise _raise_http(exc) from exc
+
+
+@router.patch(
+    "/departments/{department_id}",
+    response_model=DepartmentRead,
+    summary="Met à jour un département (Admin / DRH)",
+)
+def update_department(
+    department_id: int,
+    payload: DepartmentUpdate,
+    session: SessionDep,
+    _: AdminOrDrhOrgDep,
+) -> DepartmentRead:
+    try:
+        return service.update_department(session, department_id, payload)
+    except service.OrganisationError as exc:
+        raise _raise_http(exc) from exc
+
+
+@router.get(
+    "/competences",
+    response_model=list[CompetenceRead],
+    summary="Liste le référentiel des compétences",
+)
+def read_competences(
+    session: SessionDep,
+    _: InternalUserDep,
+) -> list[CompetenceRead]:
+    return service.list_competences(session)
+
+
+@router.post(
+    "/competences",
+    response_model=CompetenceRead,
+    status_code=status.HTTP_201_CREATED,
+    summary="Ajoute une compétence au référentiel (Admin / DRH)",
+)
+def create_competence(
+    payload: CompetenceCreate,
+    session: SessionDep,
+    _: AdminOrDrhOrgDep,
+) -> CompetenceRead:
+    try:
+        return service.create_competence(session, payload)
+    except service.OrganisationError as exc:
+        raise _raise_http(exc) from exc
+
+
+@router.put(
+    "/evaluateurs/{user_id}/competences",
+    response_model=list[UserCompetenceRead],
+    summary="Définit les compétences et niveaux (1..5) d'un évaluateur (Admin / DRH)",
+)
+def put_user_competences(
+    user_id: int,
+    payload: UserCompetencesUpdate,
+    session: SessionDep,
+    _: AdminOrDrhOrgDep,
+) -> list[UserCompetenceRead]:
+    try:
+        return service.replace_user_competences(session, user_id, payload)
+    except service.OrganisationError as exc:
+        raise _raise_http(exc) from exc
 
 
 @me_router.get(

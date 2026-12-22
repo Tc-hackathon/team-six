@@ -6,14 +6,27 @@ Exposition sans préfixe unique afin de servir sous `/api` :
 - `GET  /api/documents/{document_id}/download`
 """
 
+import logging
+from pathlib import Path
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, UploadFile, status
+from fastapi import (
+    APIRouter,
+    BackgroundTasks,
+    Depends,
+    File,
+    Form,
+    HTTPException,
+    Query,
+    UploadFile,
+    status,
+)
 from fastapi.responses import StreamingResponse
+from sqlmodel import Session
 
 from recrutement_api.core.config import Settings, get_settings
-from recrutement_api.core.db import SessionDep
-from recrutement_api.modules.auth import CurrentUserDep
+from recrutement_api.core.db import SessionDep, get_engine
+from recrutement_api.modules.auth import AuthenticatedUser, CurrentUserDep, UserRole, require_roles
 from recrutement_api.modules.documents import service
 from recrutement_api.modules.documents.errors import DocumentError, DocumentTooLargeError
 from recrutement_api.modules.documents.models import MAX_DOCUMENT_SIZE_BYTES, DocumentType
@@ -24,10 +37,37 @@ from recrutement_api.modules.documents.ports import (
 from recrutement_api.modules.documents.schemas import DocumentListRead, DocumentRead
 from recrutement_api.modules.documents.storage import build_content_disposition, iter_file_chunks
 
+logger = logging.getLogger(__name__)
 router = APIRouter(tags=["documents"])
 
 AssignmentPortDep = Annotated[EvaluatorAssignmentPort, Depends(get_evaluator_assignment_port)]
 SettingsDep = Annotated[Settings, Depends(get_settings)]
+ReindexUserDep = Annotated[
+    AuthenticatedUser,
+    Depends(require_roles(UserRole.RECRUTEUR, UserRole.DRH, UserRole.ADMIN)),
+]
+
+
+def index_document_background(document_id: int, storage_root: Path) -> None:
+    """Indexe automatiquement un CV PDF dans le RAG (`document_chunks` + `experience_extraite`)."""
+    try:
+        from recrutement_api.modules.assistant.rag.ingestion import index_document
+
+        with Session(get_engine()) as bg_session:
+            result = index_document(bg_session, document_id, base_storage_dir=storage_root)
+            logger.info(
+                "Auto-indexation RAG réussie pour document_id=%s (%d chunks, %d expériences)",
+                document_id,
+                result.chunks_count,
+                result.experiences_count,
+            )
+    except Exception:
+        logger.warning(
+            "Auto-indexation RAG différée/échouée pour document_id=%s",
+            document_id,
+            exc_info=True,
+        )
+
 
 _UPLOAD_READ_CHUNK_BYTES = 64 * 1024
 
@@ -60,10 +100,11 @@ async def _read_bounded_upload(upload: UploadFile) -> bytes:
     "/candidatures/{candidature_id}/documents",
     response_model=DocumentRead,
     status_code=status.HTTP_201_CREATED,
-    summary="Téléverse une pièce (vérification MIME réel, <= 10 Mo, stockage UUID privé)",
+    summary="Téléverse une pièce (MIME réel, <= 10 Mo, stockage UUID privé + auto-RAG PDF)",
 )
 async def upload_candidature_document(
     candidature_id: int,
+    background_tasks: BackgroundTasks,
     session: SessionDep,
     current_user: CurrentUserDep,
     settings: SettingsDep,
@@ -73,7 +114,7 @@ async def upload_candidature_document(
 ) -> DocumentRead:
     try:
         content = await _read_bounded_upload(file)
-        return service.upload_document(
+        created = service.upload_document(
             session,
             current_user,
             candidature_id,
@@ -83,10 +124,49 @@ async def upload_candidature_document(
             storage_root=settings.document_storage_path,
             assignment_port=assignment_port,
         )
+        if created.mime.value == "application/pdf" and settings.app_env != "test":
+            background_tasks.add_task(
+                index_document_background,
+                created.id,
+                settings.document_storage_path,
+            )
+        return created
     except DocumentError as exc:
         raise _raise_http(exc) from exc
     finally:
         await file.close()
+
+
+@router.post(
+    "/documents/{document_id}/reindex",
+    response_model=DocumentRead,
+    summary="Déclenche manuellement la ré-indexation RAG d'un document PDF",
+)
+def reindex_document(
+    document_id: int,
+    session: SessionDep,
+    current_user: ReindexUserDep,
+    settings: SettingsDep,
+    assignment_port: AssignmentPortDep,
+) -> DocumentRead:
+    try:
+        service.prepare_document_download(
+            session,
+            current_user,
+            document_id,
+            storage_root=settings.document_storage_path,
+            assignment_port=assignment_port,
+        )
+    except DocumentError as exc:
+        raise _raise_http(exc) from exc
+
+    from recrutement_api.modules.assistant.rag.ingestion import index_document
+
+    index_document(session, document_id, base_storage_dir=settings.document_storage_path)
+    refreshed = service.get_document_metadata(session, document_id)
+    if refreshed is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Document introuvable.")
+    return refreshed
 
 
 @router.get(

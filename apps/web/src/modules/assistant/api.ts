@@ -1,4 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { z } from 'zod';
 
 import { ApiError, apiGet, apiPost } from '@/shared/api/http';
 
@@ -13,8 +14,62 @@ import {
   actionApprovalResponseSchema,
   chatResponseSchema,
   feedbackResponseSchema,
+  openPanelDirectiveSchema,
   runDetailResponseSchema,
 } from './schemas';
+
+export const conversationSummarySchema = z.object({
+  id: z.number().int(),
+  thread_id: z.string(),
+  title: z.string(),
+  updated_at: z.string(),
+  created_at: z.string(),
+  message_count: z.number().int(),
+});
+
+export const conversationListSchema = z.object({
+  items: z.array(conversationSummarySchema),
+  total: z.number().int(),
+});
+
+export const conversationMessageSchema = z.object({
+  id: z.number().int(),
+  role_message: z.string(),
+  assistant: z.string().nullable().optional(),
+  run_id: z.string().nullable().optional(),
+  content_text: z.string(),
+  ui_blocks: z.array(z.unknown()).default([]),
+  open_panel: openPanelDirectiveSchema.nullable().optional(),
+  status: z.string().nullable().optional(),
+  created_at: z.string(),
+});
+
+export const conversationDetailSchema = z.object({
+  id: z.number().int(),
+  thread_id: z.string(),
+  title: z.string(),
+  created_at: z.string(),
+  updated_at: z.string(),
+  messages: z.array(conversationMessageSchema),
+});
+
+export type ConversationListResponse = z.infer<typeof conversationListSchema>;
+export type ConversationDetailResponse = z.infer<typeof conversationDetailSchema>;
+
+export function fetchUserConversations(signal?: AbortSignal): Promise<ConversationListResponse> {
+  return apiGet('/assistant/conversations?limit=30', conversationListSchema, { signal });
+}
+
+export function fetchConversationDetail(
+  conversationId: number,
+  signal?: AbortSignal,
+): Promise<ConversationDetailResponse> {
+  return apiGet(
+    `/assistant/conversations/${String(conversationId)}`,
+    conversationDetailSchema,
+    { signal },
+  );
+}
 
 export const assistantQueryKeys = {
   runDetail: (runId: string) => ['assistant', 'runs', runId] as const,

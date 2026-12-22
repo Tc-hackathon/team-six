@@ -1,14 +1,11 @@
 import { useEffect } from 'react';
 
-import { DemoPersonaSwitcher, ROLE_LABELS, type User } from '@/modules/auth';
-import { getMailpitUrl } from '@/shared/config/env';
+import { ROLE_LABELS, type User } from '@/modules/auth';
 import { openPanel, usePanelState } from '@/shared/panelStore';
 import {
   BrandMarkIcon,
   CloseIcon,
-  ExternalLinkIcon,
   LogOutIcon,
-  MailIcon,
   MessageIcon,
   PanelLeftIcon,
   PlusIcon,
@@ -24,7 +21,6 @@ export interface ConversationThreadSummary {
 
 export interface SidebarProps {
   user: User;
-  isDemoMode: boolean;
   panels: readonly SidebarPanelItem[];
   threads: readonly ConversationThreadSummary[];
   activeThreadId: string | null;
@@ -46,7 +42,6 @@ function getUserInitials(user: User): string {
 
 export function Sidebar({
   user,
-  isDemoMode,
   panels,
   threads,
   activeThreadId,
@@ -59,7 +54,6 @@ export function Sidebar({
   onLogout,
 }: SidebarProps) {
   const { activePanel } = usePanelState();
-  const mailpitUrl = getMailpitUrl();
 
   useEffect(() => {
     if (!isMobileOpen) return;
@@ -214,24 +208,22 @@ export function Sidebar({
         </div>
 
         <footer className="sidebar__footer">
-          {isDemoMode ? (
-            <div className="sidebar__demo-controls">
-              <DemoPersonaSwitcher placement="top" />
-              <a
-                href={mailpitUrl}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="sidebar__mailpit-link"
-              >
-                <MailIcon size={13} />
-                <span>Mailpit</span>
-                <ExternalLinkIcon size={12} />
-              </a>
-            </div>
-          ) : null}
-
           <div className="sidebar__user-row">
-            <div className="sidebar__user-card">
+            <button
+              type="button"
+              className="sidebar__user-card"
+              style={{ border: 'none', background: 'transparent', cursor: 'pointer', textAlign: 'left' }}
+              title="Sécurité du compte et mot de passe"
+              onClick={() => {
+                openPanel({
+                  id: 'account-security',
+                  kind: 'account-security',
+                  title: 'Sécurité du compte',
+                  subtitle: 'Mot de passe et sessions actives',
+                });
+                onCloseMobile();
+              }}
+            >
               <span className="sidebar__user-avatar" aria-hidden="true">
                 {getUserInitials(user)}
               </span>
@@ -241,7 +233,7 @@ export function Sidebar({
                 </span>
                 <span className="sidebar__user-role">{ROLE_LABELS[user.role]}</span>
               </span>
-            </div>
+            </button>
             <button
               type="button"
               className="icon-btn"

@@ -158,6 +158,13 @@ def _to_document_read(document: Document) -> DocumentRead:
     )
 
 
+def get_document_metadata(session: Session, document_id: int) -> DocumentRead | None:
+    document = session.get(Document, document_id)
+    if document is None:
+        return None
+    return _to_document_read(document)
+
+
 def _query_accessible_candidature_ids(
     session: Session,
     user: Any,

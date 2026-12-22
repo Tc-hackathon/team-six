@@ -8,7 +8,10 @@ Règles d'architecture (architecture-agentique.md & cahier_des_charges_solution.
 
 from __future__ import annotations
 
+import hashlib
+import math
 import os
+import re
 from typing import Literal
 
 from langchain_core.embeddings import Embeddings
@@ -19,6 +22,44 @@ from pydantic import SecretStr
 from recrutement_api.core.config import Settings, get_settings
 
 LLMTier = Literal["fast", "smart"]
+LOCAL_HASH_EMBEDDING_DIMENSION = 1536
+_LOCAL_EMBEDDING_MODELS: frozenset[str] = frozenset({"local", "local_hash", "hash"})
+_WORD_RE = re.compile(r"[a-zA-Z0-9À-ÿ]{2,}")
+
+
+class LocalHashEmbeddings(Embeddings):
+    """Embedder local déterministe (1536 dims) aligné sur l'indexation `seed_demo.py`.
+
+    Permet d'exécuter le RAG hybride (`pgvector` + FTS français + RRF) sur une passerelle
+    LLM qui n'expose pas de modèle `/v1/embeddings` (ex. passerelle chat-only AIGrid).
+    """
+
+    def __init__(self, dimension: int = LOCAL_HASH_EMBEDDING_DIMENSION) -> None:
+        self._dimension = dimension
+
+    def _embed(self, text_value: str) -> list[float]:
+        vector = [0.0] * self._dimension
+        tokens = _WORD_RE.findall(text_value.lower())
+        if not tokens:
+            vector[0] = 1.0
+            return vector
+        for token in tokens:
+            digest = hashlib.sha256(token.encode("utf-8")).digest()
+            idx = int.from_bytes(digest[:4], "big") % self._dimension
+            sign = 1.0 if (digest[4] & 1) == 0 else -1.0
+            vector[idx] += sign
+        norm = math.sqrt(sum(v * v for v in vector))
+        if norm == 0.0:
+            vector[0] = 1.0
+            return vector
+        return [round(v / norm, 6) for v in vector]
+
+    def embed_documents(self, texts: list[str]) -> list[list[float]]:
+        return [self._embed(item) for item in texts]
+
+    def embed_query(self, text: str) -> list[float]:
+        return self._embed(text)
+
 
 _EXTERNAL_TRACING_ENV_VARS: tuple[str, ...] = (
     "LANGSMITH_TRACING",
@@ -80,6 +121,9 @@ def get_embeddings(*, settings: Settings | None = None) -> Embeddings:
     """Instancie le client d'embeddings centralisé utilisé par l'indexation et le RAG pgvector."""
     disable_external_tracing()
     active_settings = settings or get_settings()
+
+    if active_settings.llm_embedding_model.strip().lower() in _LOCAL_EMBEDDING_MODELS:
+        return LocalHashEmbeddings()
 
     if not active_settings.llm_api_key:
         raise LLMConfigurationError(

@@ -3,10 +3,50 @@
 from datetime import datetime
 from typing import Any
 
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field
 
 from recrutement_api.modules.auth import UserRole
 from recrutement_api.modules.organisation.models import CriteriaCategory
+
+
+class DepartmentCreate(BaseModel):
+    model_config = ConfigDict(str_strip_whitespace=True)
+
+    nom: str = Field(min_length=2, max_length=120)
+    langues_defaut: list[str] = Field(default_factory=list)
+    criteres_defaut: list[dict[str, Any]] = Field(default_factory=list)
+
+
+class DepartmentUpdate(BaseModel):
+    model_config = ConfigDict(str_strip_whitespace=True)
+
+    nom: str | None = Field(default=None, min_length=2, max_length=120)
+    langues_defaut: list[str] | None = None
+    criteres_defaut: list[dict[str, Any]] | None = None
+
+
+class CompetenceRead(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    libelle: str
+    categorie: str | None
+
+
+class CompetenceCreate(BaseModel):
+    model_config = ConfigDict(str_strip_whitespace=True)
+
+    libelle: str = Field(min_length=2, max_length=120)
+    categorie: str | None = Field(default=None, max_length=64)
+
+
+class UserCompetenceAssignItem(BaseModel):
+    competence_id: int = Field(ge=1)
+    niveau: int = Field(ge=1, le=5)
+
+
+class UserCompetencesUpdate(BaseModel):
+    competences: list[UserCompetenceAssignItem] = Field(default_factory=list)
 
 
 class CriteriaCatalogRead(BaseModel):

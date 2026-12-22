@@ -6,7 +6,7 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Literal
 
-from pydantic import Field, model_validator
+from pydantic import Field, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 # src/recrutement_api/core/config.py -> racine du dépôt (le .env est partagé avec docker compose).
@@ -26,13 +26,13 @@ class Settings(BaseSettings):
     database_url: str
     log_level: Literal["DEBUG", "INFO", "WARNING", "ERROR"] = "INFO"
 
-    # Authentification JWT & mode démo (BE-01 + socle agentique AI-01)
+    # Authentification JWT (production — aucun mode démo)
     jwt_secret: str = ""
     jwt_algorithm: Literal["HS256"] = "HS256"
     jwt_access_token_expire_minutes: int = Field(default=15, gt=0, le=60)
     jwt_refresh_token_expire_days: int = Field(default=7, gt=0, le=30)
     cookie_secure: bool = True
-    demo_mode: bool = False
+    rate_limit_enabled: bool = True
 
     # Stockage sécurisé des documents (BE-07 & pipeline RAG AI-02, toujours hors dossier public)
     document_storage_dir: str = ""
@@ -81,13 +81,23 @@ class Settings(BaseSettings):
             return Path(raw).expanduser().resolve()
         return DEFAULT_DOCUMENT_STORAGE_DIR.resolve()
 
+    @field_validator("database_url", mode="before")
+    @classmethod
+    def _normalize_database_url(cls, value: object) -> object:
+        """Convertit les URLs Cloud managées (`postgres://`, `postgresql://`) vers `psycopg`."""
+        if not isinstance(value, str):
+            return value
+        cleaned = value.strip()
+        if cleaned.startswith("postgres://"):
+            return "postgresql+psycopg://" + cleaned[len("postgres://") :]
+        if cleaned.startswith("postgresql://"):
+            return "postgresql+psycopg://" + cleaned[len("postgresql://") :]
+        return cleaned
+
     @model_validator(mode="after")
     def _validate_security_settings(self) -> "Settings":
         if "*" in self.cors_origins_list:
             raise ValueError("CORS_ORIGINS ne doit pas contenir '*' lorsque credentials est actif.")
-
-        if self.is_production and self.demo_mode:
-            raise ValueError("DEMO_MODE ne peut pas être activé en production.")
 
         if self.document_storage_path.is_relative_to(PUBLIC_WEB_DIR.resolve()):
             raise ValueError(

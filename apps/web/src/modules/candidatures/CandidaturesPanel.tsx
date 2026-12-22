@@ -8,6 +8,7 @@ import { CheckCircleIcon, FileTextIcon, MessageIcon, UsersIcon } from '@/shared/
 import { EmptyState, LoadingState } from '@/shared/ui/StateViews';
 import { StatusBadge } from '@/shared/ui/StatusBadge';
 
+import { AddCandidatureModal } from './AddCandidatureModal';
 import { ManagerOpinionModal } from './ManagerOpinionModal';
 import { RejectReasonModal } from './RejectReasonModal';
 import { useOffreCandidaturesQuery, useTransitionCandidatureMutation } from './api';
@@ -55,6 +56,7 @@ export function CandidaturesPanel({ initialOffreId = null }: CandidaturesPanelPr
   const [selectedCandidatureId, setSelectedCandidatureId] = useState<number | null>(null);
   const [rejectTarget, setRejectTarget] = useState<CandidatureListItemRead | null>(null);
   const [opinionTarget, setOpinionTarget] = useState<CandidatureListItemRead | null>(null);
+  const [showAddForm, setShowAddForm] = useState(false);
   const [feedback, setFeedback] = useState<string | null>(null);
 
   const candidaturesQuery = useOffreCandidaturesQuery(resolvedOffreId, {
@@ -193,7 +195,20 @@ export function CandidaturesPanel({ initialOffreId = null }: CandidaturesPanelPr
   return (
     <div className="drh-panel">
       <div className="drh-filter-field">
-        <label htmlFor="rec-cand-offre-select">Offre active</label>
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '0.5rem' }}>
+          <label htmlFor="rec-cand-offre-select">Offre active</label>
+          {resolvedOffreId !== null ? (
+            <button
+              type="button"
+              className="btn btn--primary btn--sm"
+              onClick={() => {
+                setShowAddForm((prev) => !prev);
+              }}
+            >
+              + Ajouter une candidature / CV
+            </button>
+          ) : null}
+        </div>
         <select
           id="rec-cand-offre-select"
           className="drh-select"
@@ -209,6 +224,18 @@ export function CandidaturesPanel({ initialOffreId = null }: CandidaturesPanelPr
           ))}
         </select>
       </div>
+
+      {showAddForm && resolvedOffreId !== null ? (
+        <AddCandidatureModal
+          offreId={resolvedOffreId}
+          onClose={() => {
+            setShowAddForm(false);
+          }}
+          onSuccess={(msg) => {
+            setFeedback(msg);
+          }}
+        />
+      ) : null}
 
       {feedback ? (
         <div className="drh-banner drh-banner--success" role="status">

@@ -1,7 +1,14 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router';
 
-import { type ChatConversationThread, ChatWorkspace } from '@/modules/assistant';
+import {
+  type AssistantCode,
+  type AssistantStatus,
+  type ChatConversationThread,
+  ChatWorkspace,
+  fetchConversationDetail,
+  fetchUserConversations,
+} from '@/modules/assistant';
 import { ROLE_LABELS, type User, useAuth } from '@/modules/auth';
 import { HealthStatus } from '@/modules/health';
 import { openPanel, setActiveOffreContext, usePanelState } from '@/shared/panelStore';
@@ -13,11 +20,10 @@ import { Sidebar } from './Sidebar';
 
 interface AuthenticatedShellProps {
   user: User;
-  isDemoMode: boolean;
   onLogout: () => Promise<void>;
 }
 
-function AuthenticatedShell({ user, isDemoMode, onLogout }: AuthenticatedShellProps) {
+function AuthenticatedShell({ user, onLogout }: AuthenticatedShellProps) {
   const { activePanel, activeOffreId, activeOffreTitle } = usePanelState();
   const navigate = useNavigate();
 
@@ -25,6 +31,78 @@ function AuthenticatedShell({ user, isDemoMode, onLogout }: AuthenticatedShellPr
   const [isMobileSidebarOpen, setIsMobileSidebarOpen] = useState(false);
   const [threads, setThreads] = useState<ChatConversationThread[]>([]);
   const [activeThreadId, setActiveThreadId] = useState<string | null>(null);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    void fetchUserConversations(controller.signal)
+      .then((res) => {
+        if (controller.signal.aborted) return;
+        const hydrated: ChatConversationThread[] = res.items.map((item) => ({
+          id: `conv-${String(item.id)}`,
+          backendConversationId: item.id,
+          title: item.title,
+          updatedAtLabel: new Date(item.updated_at).toLocaleDateString('fr-FR', {
+            day: '2-digit',
+            month: 'short',
+          }),
+          messages: [],
+        }));
+        setThreads((prev) => {
+          const existingIds = new Set(prev.map((t) => t.backendConversationId));
+          const merged = [...prev];
+          for (const item of hydrated) {
+            if (!existingIds.has(item.backendConversationId)) {
+              merged.push(item);
+            }
+          }
+          return merged;
+        });
+      })
+      .catch(() => {
+        // Silencieux si l'historique est vide ou indisponible.
+      });
+    return () => {
+      controller.abort();
+    };
+  }, [user.id]);
+
+  function handleSelectThread(threadId: string) {
+    setActiveThreadId(threadId);
+    const target = threads.find((t) => t.id === threadId);
+    if (!target || target.backendConversationId === null || target.messages.length > 0) {
+      return;
+    }
+    const convId = target.backendConversationId;
+    void fetchConversationDetail(convId)
+      .then((detail) => {
+        setThreads((prev) =>
+          prev.map((t) => {
+            if (t.id !== threadId) return t;
+            return {
+              ...t,
+              messages: detail.messages.map((m) => ({
+                id: `msg-${String(m.id)}`,
+                role: m.role_message === 'user' ? 'user' : 'assistant',
+                content: m.content_text,
+                createdAtLabel: new Date(m.created_at).toLocaleTimeString('fr-FR', {
+                  hour: '2-digit',
+                  minute: '2-digit',
+                }),
+                assistant: (m.assistant ?? undefined) as AssistantCode | undefined,
+                status: (m.status ?? undefined) as AssistantStatus | undefined,
+                runId: m.run_id ?? undefined,
+                conversationId: convId,
+                uiBlocks: m.ui_blocks,
+                openPanel: m.open_panel ?? null,
+              })),
+            };
+          }),
+        );
+      })
+      .catch(() => {
+        // Ignore si indisponible.
+      });
+  }
 
   const activeThread = useMemo(
     () => threads.find((thread) => thread.id === activeThreadId) ?? null,
@@ -69,7 +147,6 @@ function AuthenticatedShell({ user, isDemoMode, onLogout }: AuthenticatedShellPr
     <div className="shell-root">
       <Sidebar
         user={user}
-        isDemoMode={isDemoMode}
         panels={workspace.panels}
         threads={threads}
         activeThreadId={activeThreadId}
@@ -82,9 +159,7 @@ function AuthenticatedShell({ user, isDemoMode, onLogout }: AuthenticatedShellPr
           setIsMobileSidebarOpen(false);
         }}
         onNewConversation={handleNewConversation}
-        onSelectThread={(id) => {
-          setActiveThreadId(id);
-        }}
+        onSelectThread={handleSelectThread}
         onLogout={() => {
           void handleLogoutClick();
         }}
@@ -186,9 +261,9 @@ function AuthenticatedShell({ user, isDemoMode, onLogout }: AuthenticatedShellPr
  * instantanément lors d'un changement de persona ou d'utilisateur sans effet de bord.
  */
 export function ChatCentricShell() {
-  const { user, isDemoMode, logout } = useAuth();
+  const { user, logout } = useAuth();
   if (!user) {
     return null;
   }
-  return <AuthenticatedShell key={user.id} user={user} isDemoMode={isDemoMode} onLogout={logout} />;
+  return <AuthenticatedShell key={user.id} user={user} onLogout={logout} />;
 }

@@ -18,7 +18,8 @@ from uuid import uuid4
 from fastapi import HTTPException, status
 from langchain_core.runnables import RunnableConfig
 from pydantic import TypeAdapter
-from sqlmodel import Session
+from sqlalchemy import func as sa_func
+from sqlmodel import Session, col, select
 
 from recrutement_api.modules.assistant.context import (
     AgentUserContext,
@@ -54,6 +55,10 @@ from recrutement_api.modules.assistant.schemas import (
     AssistantStatus,
     ChatRequest,
     ChatResponse,
+    ConversationDetailRead,
+    ConversationListRead,
+    ConversationMessageRead,
+    ConversationSummaryRead,
     FeedbackRequest,
     FeedbackResponse,
     OpenPanelDirective,
@@ -495,3 +500,132 @@ def record_feedback(
         correction=feedback.correction,
         created_at=feedback.created_at,
     )
+
+
+def list_user_conversations(
+    session: Session,
+    context: AgentUserContext,
+    *,
+    limit: int = 30,
+    offset: int = 0,
+) -> ConversationListRead:
+    """Liste les fils de conversation persistés appartenant à l'utilisateur authentifié."""
+    total = int(
+        session.exec(
+            select(sa_func.count())
+            .select_from(Conversation)
+            .where(Conversation.user_id == context.user_id)
+        ).one()
+    )
+    convs = session.exec(
+        select(Conversation)
+        .where(Conversation.user_id == context.user_id)
+        .order_by(col(Conversation.updated_at).desc(), col(Conversation.id).desc())
+        .limit(limit)
+        .offset(offset)
+    ).all()
+
+    conv_ids = [int(c.id) for c in convs if c.id is not None]
+    msg_counts: dict[int, int] = {}
+    if conv_ids:
+        count_rows = session.exec(
+            select(col(Message.conversation_id), sa_func.count())
+            .where(col(Message.conversation_id).in_(conv_ids))
+            .group_by(col(Message.conversation_id))
+        ).all()
+        msg_counts = {int(cid): int(cnt) for cid, cnt in count_rows}
+
+    items = [
+        ConversationSummaryRead(
+            id=int(conv.id),
+            thread_id=conv.thread_id,
+            title=conv.title or "Conversation",
+            created_at=conv.created_at,
+            updated_at=conv.updated_at,
+            message_count=msg_counts.get(int(conv.id), 0),
+        )
+        for conv in convs
+        if conv.id is not None
+    ]
+    return ConversationListRead(items=items, total=total)
+
+
+def get_user_conversation_detail(
+    session: Session,
+    context: AgentUserContext,
+    conversation_id: int,
+) -> ConversationDetailRead:
+    """Recharge tous les messages et `ui_blocks[]` d'une conversation utilisateur."""
+    conv = session.get(Conversation, conversation_id)
+    if conv is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Conversation introuvable.",
+        )
+    if conv.user_id != context.user_id:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Accès refusé à cette conversation.",
+        )
+
+    rows = session.exec(
+        select(Message)
+        .where(Message.conversation_id == conversation_id)
+        .order_by(col(Message.created_at).asc(), col(Message.id).asc())
+    ).all()
+
+    messages: list[ConversationMessageRead] = []
+    for row in rows:
+        if row.id is None:
+            continue
+        payload = row.content_json if isinstance(row.content_json, dict) else {}
+        raw_blocks = payload.get("ui_blocks")
+        ui_blocks = raw_blocks if isinstance(raw_blocks, list) else []
+        raw_panel = payload.get("open_panel")
+        open_panel = raw_panel if isinstance(raw_panel, dict) else None
+        raw_status = payload.get("status")
+        status_str = str(raw_status) if isinstance(raw_status, str) else None
+        messages.append(
+            ConversationMessageRead(
+                id=row.id,
+                role_message=row.role_message,
+                assistant=row.assistant,
+                run_id=row.run_id,
+                content_text=row.content_text,
+                ui_blocks=ui_blocks,
+                open_panel=open_panel,
+                status=status_str,
+                created_at=row.created_at,
+            )
+        )
+
+    assert conv.id is not None  # noqa: S101
+    return ConversationDetailRead(
+        id=conv.id,
+        thread_id=conv.thread_id,
+        title=conv.title or "Conversation",
+        created_at=conv.created_at,
+        updated_at=conv.updated_at,
+        messages=messages,
+    )
+
+
+def delete_user_conversation(
+    session: Session,
+    context: AgentUserContext,
+    conversation_id: int,
+) -> None:
+    """Supprime une conversation appartenant à l'utilisateur authentifié."""
+    conv = session.get(Conversation, conversation_id)
+    if conv is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Conversation introuvable.",
+        )
+    if conv.user_id != context.user_id:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Accès refusé à cette conversation.",
+        )
+    session.delete(conv)
+    session.commit()

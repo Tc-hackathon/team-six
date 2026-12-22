@@ -474,3 +474,46 @@ class FeedbackResponse(BaseModel):
     rating: Literal[-1, 1]
     correction: str | None = None
     created_at: datetime
+
+
+class ConversationSummaryRead(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    id: int
+    thread_id: str
+    title: str
+    updated_at: datetime
+    created_at: datetime
+    message_count: int = 0
+
+
+class ConversationListRead(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    items: list[ConversationSummaryRead] = Field(default_factory=list)
+    total: int = 0
+
+
+class ConversationMessageRead(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    id: int
+    role_message: str
+    assistant: str | None = None
+    run_id: str | None = None
+    content_text: str
+    ui_blocks: list[dict[str, Any]] = Field(default_factory=list)
+    open_panel: dict[str, Any] | None = None
+    status: str | None = None
+    created_at: datetime
+
+
+class ConversationDetailRead(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    id: int
+    thread_id: str
+    title: str
+    created_at: datetime
+    updated_at: datetime
+    messages: list[ConversationMessageRead] = Field(default_factory=list)

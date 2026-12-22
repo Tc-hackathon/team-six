@@ -5,7 +5,9 @@ import {
   useRef,
 } from 'react';
 
+import { AnalyticsDashboardPanel } from '@/modules/analytics';
 import { AuditTimelinePanel } from '@/modules/audit';
+import { AccountSecurityPanel, AdminUsersPanel } from '@/modules/auth';
 import { CandidaturesPanel, SynthesisPanel } from '@/modules/candidatures';
 import { DrhDecisionsPanel } from '@/modules/decisions';
 import {
@@ -226,6 +228,12 @@ function renderSpecializedPanel(panel: PanelDescriptor) {
           candidatureId={readNumericPayload(panel.payload, ['candidature_id', 'candidatureId'])}
         />
       );
+    case 'admin-users':
+      return <AdminUsersPanel key={panel.id} />;
+    case 'account-security':
+      return <AccountSecurityPanel key={panel.id} />;
+    case 'analytics-dashboard':
+      return <AnalyticsDashboardPanel key={panel.id} />;
     case 'document-viewer': {
       const parsed = parseDocumentViewerPayload(panel.payload);
       return (

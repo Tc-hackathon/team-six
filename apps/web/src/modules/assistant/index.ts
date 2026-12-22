@@ -7,7 +7,9 @@ export {
 } from './ChatWorkspace';
 export {
   assistantQueryKeys,
+  fetchConversationDetail,
   fetchRunDetail,
+  fetchUserConversations,
   sendChatMessage,
   submitActionApproval,
   submitAssistantFeedback,

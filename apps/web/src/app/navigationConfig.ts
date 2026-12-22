@@ -175,6 +175,35 @@ const PANELS: Readonly<Record<string, SidebarPanelItem>> = {
     icon: ClockIcon,
     ownerTag: 'FE-07',
   },
+  adminUsers: {
+    id: 'admin-users',
+    kind: 'admin-users',
+    label: 'Comptes & Organisation',
+    subtitle: 'Utilisateurs, rôles, départements et compétences',
+    description:
+      'Créez et gérez les comptes collaborateurs, départements et compétences évaluateurs.',
+    icon: UsersIcon,
+    ownerTag: 'ADMIN',
+  },
+  accountSecurity: {
+    id: 'account-security',
+    kind: 'account-security',
+    label: 'Sécurité du compte',
+    subtitle: 'Mot de passe et sessions actives',
+    description: 'Modifiez votre mot de passe et sécurisez votre compte.',
+    icon: ShieldIcon,
+    ownerTag: 'AUTH',
+  },
+  analyticsDashboard: {
+    id: 'analytics-dashboard',
+    kind: 'analytics-dashboard',
+    label: 'Pilotage & KPI',
+    subtitle: 'Indicateurs recrutement et exports CSV',
+    description:
+      'Suivez vos délais de recrutement, conversions par canal et exportez vos données.',
+    icon: TableIcon,
+    ownerTag: 'KPI',
+  },
 };
 
 function requirePanels(...keys: string[]): readonly SidebarPanelItem[] {
@@ -203,7 +232,14 @@ const ROLE_WORKSPACES: Readonly<Record<Exclude<UserRole, 'candidat'>, RoleWorksp
   drh: {
     tagline: 'Examinez les besoins, validez les stratégies et garantissez la traçabilité.',
     composerPlaceholder: 'Interrogez l’état des demandes, des stratégies ou du journal d’audit…',
-    panels: requirePanels('drhDemandes', 'drhStrategies', 'drhDecisions', 'drhAudit'),
+    panels: requirePanels(
+      'drhDemandes',
+      'drhStrategies',
+      'drhDecisions',
+      'drhAudit',
+      'analyticsDashboard',
+      'adminUsers',
+    ),
     samplePrompts: [
       'Résumer les divergences entre évaluateurs sur les dossiers actifs',
       'Lister les demandes en attente d’examen DRH',
@@ -213,7 +249,12 @@ const ROLE_WORKSPACES: Readonly<Record<Exclude<UserRole, 'candidat'>, RoleWorksp
   recruteur: {
     tagline: 'Pilotez vos offres, vos candidatures et votre assistant RAG documentaire.',
     composerPlaceholder: 'Interrogez les CV de vos offres ou demandez une action de présélection…',
-    panels: requirePanels('recruteurOffres', 'recruteurCandidatures', 'recruteurSynthese'),
+    panels: requirePanels(
+      'recruteurOffres',
+      'recruteurCandidatures',
+      'recruteurSynthese',
+      'analyticsDashboard',
+    ),
     samplePrompts: [
       'Quels candidats maîtrisent Power BI en contexte bancaire ?',
       'Proposer une stratégie de canaux pour cette offre',
@@ -241,9 +282,11 @@ const ROLE_WORKSPACES: Readonly<Record<Exclude<UserRole, 'candidat'>, RoleWorksp
     ],
   },
   admin: {
-    tagline: 'Vue de supervision transverse sur l’ensemble des espaces internes.',
-    composerPlaceholder: 'Posez une question ou ouvrez un espace de supervision…',
+    tagline: 'Administration complète des comptes, de l’organisation et des recrutements.',
+    composerPlaceholder: 'Posez une question ou ouvrez un espace d’administration…',
     panels: requirePanels(
+      'adminUsers',
+      'analyticsDashboard',
       'drhDemandes',
       'recruteurOffres',
       'evalInternePlanning',

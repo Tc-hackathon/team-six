@@ -6,17 +6,9 @@ import {
   registerTokenRefresher,
   setAccessToken,
 } from '@/shared/api/http';
-import { isDemoModeEnabled } from '@/shared/config/env';
 import { resetPanel } from '@/shared/panelStore';
 
-import {
-  type DemoPersonaKey,
-  type User,
-  loginWithDemoPersona,
-  loginWithPassword,
-  logoutSession,
-  refreshSession,
-} from './api';
+import { type User, loginWithPassword, logoutSession, refreshSession } from './api';
 import { AuthContext, type AuthStatus } from './authContext';
 
 export interface AuthProviderProps {
@@ -31,14 +23,11 @@ export function AuthProvider({ children, skipInitialRefresh = false }: AuthProvi
   const [status, setStatus] = useState<AuthStatus>(
     skipInitialRefresh ? 'unauthenticated' : 'loading',
   );
-  const [isSwitchingPersona, setIsSwitchingPersona] = useState(false);
-  const isDemoMode = isDemoModeEnabled();
 
   const applyAuthenticatedSession = useCallback(
     (nextToken: string, nextUser: User, resetCaches: boolean) => {
       setAccessToken(nextToken);
       if (resetCaches) {
-        // Évite toute fuite de données entre deux utilisateurs / personas.
         queryClient.clear();
         resetPanel();
       }
@@ -111,21 +100,6 @@ export function AuthProvider({ children, skipInitialRefresh = false }: AuthProvi
     [applyAuthenticatedSession],
   );
 
-  const switchDemoPersona = useCallback(
-    async (persona: DemoPersonaKey): Promise<User> => {
-      setIsSwitchingPersona(true);
-      try {
-        const response = await loginWithDemoPersona(persona);
-        applyAuthenticatedSession(response.access_token, response.user, true);
-        void queryClient.invalidateQueries();
-        return response.user;
-      } finally {
-        setIsSwitchingPersona(false);
-      }
-    },
-    [applyAuthenticatedSession, queryClient],
-  );
-
   const logout = useCallback(async (): Promise<void> => {
     try {
       await logoutSession();
@@ -140,13 +114,10 @@ export function AuthProvider({ children, skipInitialRefresh = false }: AuthProvi
     () => ({
       user,
       status,
-      isDemoMode,
-      isSwitchingPersona,
       login,
-      switchDemoPersona,
       logout,
     }),
-    [user, status, isDemoMode, isSwitchingPersona, login, switchDemoPersona, logout],
+    [user, status, login, logout],
   );
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;

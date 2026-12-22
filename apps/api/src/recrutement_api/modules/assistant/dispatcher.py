@@ -37,7 +37,10 @@ from recrutement_api.modules.assistant.graphs.questions_workflow import (
     run_a9_evaluation_draft_workflow,
     run_a9_preparation_workflow,
 )
-from recrutement_api.modules.assistant.graphs.rag_workflow import run_a4_rag_workflow
+from recrutement_api.modules.assistant.graphs.rag_workflow import (
+    A4WorkflowResult,
+    run_a4_rag_workflow,
+)
 from recrutement_api.modules.assistant.graphs.reschedule_workflow import (
     InterviewTarget,
     build_a6_action_graph,
@@ -1156,6 +1159,156 @@ def _run_a4_deterministic_fallback(
     }
 
 
+def _resolve_candidate_label(
+    session: Session,
+    auth_user: AuthenticatedUser,
+    candidature_id: int,
+    cache: dict[int, str],
+) -> str:
+    if candidature_id in cache:
+        return cache[candidature_id]
+    label = f"Candidat #{candidature_id}"
+    try:
+        detail = get_candidature_detail(
+            session,
+            candidature_id=candidature_id,
+            actor=_to_actor_context(auth_user),
+        )
+        full_name = f"{detail.candidat.prenom} {detail.candidat.nom}".strip()
+        if full_name:
+            label = full_name
+    except Exception:
+        logger.debug("Nom candidat indisponible pour candidature_id=%s", candidature_id)
+    cache[candidature_id] = label
+    return label
+
+
+def _map_a4_ui_blocks(
+    rag_res: A4WorkflowResult,
+    *,
+    session: Session,
+    auth_user: AuthenticatedUser,
+    question: str,
+    offre_id: int | None,
+) -> list[dict[str, Any]]:
+    """Traduit les blocs natifs de `rag_workflow.py` vers le catalogue strict `schemas.py`."""
+    if rag_res.status in ("NOT_FOUND", "FORBIDDEN") or rag_res.reponse is None:
+        raw_alert = next(
+            (b for b in rag_res.ui_blocks if b.get("type") == "status_alert_card"),
+            None,
+        )
+        raw_props = raw_alert.get("props", {}) if isinstance(raw_alert, dict) else {}
+        code: Literal["NOT_FOUND", "FORBIDDEN"] = (
+            "FORBIDDEN" if rag_res.status == "FORBIDDEN" else "NOT_FOUND"
+        )
+        severity: Literal["info", "warning", "error"] = "error" if code == "FORBIDDEN" else "info"
+        title = str(
+            raw_props.get("title")
+            or ("Accès refusé" if code == "FORBIDDEN" else "Aucun document pertinent")
+        )
+        reason = str(raw_props.get("reason") or rag_res.message or "Aucun passage trouvé.")
+        rec_action = str(raw_props.get("recommended_action") or "").strip()
+        alert = StatusAlertCardBlock(
+            props=StatusAlertCardProps(
+                code=code,
+                severity=severity,
+                title=title[:200],
+                reason=reason[:1000],
+                recommended_actions=[rec_action] if rec_action else [],
+            )
+        )
+        return [alert.model_dump(mode="json")]
+
+    passages_by_chunk = {p.chunk_id: p for p in rag_res.passages}
+    name_cache: dict[int, str] = {}
+
+    def _to_citation(
+        cit_doc_id: int,
+        cit_chunk_id: int,
+        cit_excerpt: str,
+        cit_section: str | None,
+        cit_page: int | None,
+    ) -> RagCitation:
+        passage = passages_by_chunk.get(cit_chunk_id)
+        score = min(1.0, max(0.0, float(passage.score))) if passage is not None else None
+        page = cit_page or (passage.page_start if passage is not None else None)
+        return RagCitation(
+            document_id=cit_doc_id,
+            chunk_id=cit_chunk_id,
+            filename=f"document_{cit_doc_id}.pdf",
+            page=page if page is not None and page >= 1 else None,
+            section=(cit_section or (passage.section if passage is not None else None)),
+            excerpt=(cit_excerpt or (passage.extrait if passage is not None else "Extrait"))[:1400],
+            score=score,
+            open_panel=OpenPanelDirective(
+                panel_id="document_viewer",
+                params={"document_id": cit_doc_id, "highlight": (cit_excerpt or "")[:120]},
+                title=f"Document #{cit_doc_id}",
+            ),
+        )
+
+    retained: list[RagCandidateMatch] = []
+    for item in rag_res.reponse.candidats_retenus:
+        citations = [
+            _to_citation(
+                c.document_id,
+                c.chunk_id,
+                c.extrait,
+                c.section,
+                c.page_start,
+            )
+            for c in item.citations
+        ]
+        if not citations:
+            continue
+        retained.append(
+            RagCandidateMatch(
+                candidature_id=item.candidature_id,
+                candidate_label=_resolve_candidate_label(
+                    session, auth_user, item.candidature_id, name_cache
+                ),
+                summary=item.justification[:1000],
+                experience_type="experience_pro",
+                citations=citations,
+            )
+        )
+
+    weak_mentions: list[RagWeakMention] = []
+    for weak in rag_res.reponse.mentions_faibles_ecartees:
+        first_cit = weak.citations[0] if weak.citations else None
+        weak_mentions.append(
+            RagWeakMention(
+                candidature_id=weak.candidature_id,
+                candidate_label=_resolve_candidate_label(
+                    session, auth_user, weak.candidature_id, name_cache
+                ),
+                reason=weak.raison[:400],
+                citation=(
+                    _to_citation(
+                        first_cit.document_id,
+                        first_cit.chunk_id,
+                        first_cit.extrait,
+                        first_cit.section,
+                        first_cit.page_start,
+                    )
+                    if first_cit is not None
+                    else None
+                ),
+            )
+        )
+
+    card = RagResultsCardBlock(
+        props=RagResultsCardProps(
+            query=question[:1000],
+            offre_id=offre_id,
+            candidates=retained,
+            weak_mentions_excluded=weak_mentions,
+            uncovered_points=[str(pt) for pt in rag_res.reponse.non_couvert],
+        )
+    )
+    return [card.model_dump(mode="json")]
+
+
 def _missing_param_response(title: str, reason: str, missing: list[str]) -> dict[str, Any]:
     alert = StatusAlertCardBlock(
         props=StatusAlertCardProps(
@@ -1189,7 +1342,8 @@ def build_live_subgraph_dispatcher(
         target = state.get("target_assistant", "A0")
         intention = state.get("intention") or ""
         message = state.get("message", "")
-        offre_id = _resolve_active_offre_id(session, auth_user, state.get("offre_id"))
+        explicit_offre_id = state.get("offre_id")
+        offre_id = _resolve_active_offre_id(session, auth_user, explicit_offre_id)
         candidature_id = state.get("candidature_id")
         entretien_id = state.get("entretien_id")
 
@@ -1202,7 +1356,7 @@ def build_live_subgraph_dispatcher(
                     session,
                     auth_user=auth_user,
                     message=message,
-                    offre_id=offre_id,
+                    offre_id=explicit_offre_id,
                     candidature_id=candidature_id,
                 )
             try:
@@ -1210,7 +1364,7 @@ def build_live_subgraph_dispatcher(
                     session,
                     user=auth_user,
                     question=message,
-                    offre_id=offre_id,
+                    offre_id=explicit_offre_id,
                     candidature_id=candidature_id,
                     llm_fast=llm_fast,
                     llm_smart=llm_smart,
@@ -1220,23 +1374,33 @@ def build_live_subgraph_dispatcher(
                     session,
                     auth_user=auth_user,
                     message=message,
-                    offre_id=offre_id,
+                    offre_id=explicit_offre_id,
                     candidature_id=candidature_id,
                 )
             open_panel = (
                 OpenPanelDirective(
                     panel_id="candidatures_kanban",
-                    params={"offre_id": offre_id} if offre_id else {},
-                    title=f"Candidatures · Offre #{offre_id}" if offre_id else "Candidatures",
+                    params={"offre_id": explicit_offre_id} if explicit_offre_id else {},
+                    title=(
+                        f"Candidatures · Offre #{explicit_offre_id}"
+                        if explicit_offre_id
+                        else "Candidatures"
+                    ),
                 ).model_dump(mode="json")
-                if context.role == "recruteur" and offre_id is not None
+                if context.role == "recruteur" and explicit_offre_id is not None
                 else None
             )
             return {
                 "reply_status": cast(AssistantStatus, rag_res.status),
                 "reply_message": rag_res.message,
                 "open_panel": open_panel,
-                "ui_blocks": _strip_run_log_blocks(rag_res.ui_blocks),
+                "ui_blocks": _map_a4_ui_blocks(
+                    rag_res,
+                    session=session,
+                    auth_user=auth_user,
+                    question=message,
+                    offre_id=explicit_offre_id,
+                ),
             }
 
         if target == "A1":

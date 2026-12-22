@@ -148,7 +148,7 @@ def _truncate_all_tables() -> None:
         conn.execute(text(f"TRUNCATE TABLE {tables_sql} RESTART IDENTITY CASCADE"))
 
 
-def _build_test_settings(tmp_path: Path, *, demo_mode: bool = True) -> Settings:
+def _build_test_settings(tmp_path: Path) -> Settings:
     base = get_settings()
     storage_dir = tmp_path / "documents_storage"
     storage_dir.mkdir(parents=True, exist_ok=True)
@@ -158,7 +158,6 @@ def _build_test_settings(tmp_path: Path, *, demo_mode: bool = True) -> Settings:
         log_level="WARNING",
         jwt_secret="test-e2e-annexe-secret-key-minimum-32-chars-doxa-2026",  # noqa: S106
         cookie_secure=False,
-        demo_mode=demo_mode,
         document_storage_dir=str(storage_dir),
     )
 
@@ -185,7 +184,7 @@ class E2EContext:
 def e2e_env(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[E2EContext]:
     """Prépare une base propre, un stockage isolé, un transport email capturé et le seed complet."""
     _truncate_all_tables()
-    test_settings = _build_test_settings(tmp_path, demo_mode=True)
+    test_settings = _build_test_settings(tmp_path)
     mailer = RecordingEmailTransport()
 
     # Branche les transports SMTP (entretiens + decisions) sur le capteur en mémoire.
@@ -318,7 +317,7 @@ def _table_row_counts(session: Session) -> dict[str, int]:
 
 def test_seed_demo_is_strictly_idempotent_and_supports_rag_index(tmp_path: Path) -> None:
     _truncate_all_tables()
-    test_settings = _build_test_settings(tmp_path, demo_mode=True)
+    test_settings = _build_test_settings(tmp_path)
 
     try:
         with Session(get_engine()) as session:
@@ -350,18 +349,25 @@ def test_seed_demo_is_strictly_idempotent_and_supports_rag_index(tmp_path: Path)
             assert rag_second.rag_indexed_documents == 0
             assert counts_after_rag_second == counts_after_rag_first
 
-        # Vérifie que les 6 personas se connectent via `/auth/demo-login` et `/auth/login`.
+        # Vérifie que les 6 comptes se connectent via `/auth/login` (zéro endpoint démo).
         app = create_app(test_settings)
         app.dependency_overrides[get_settings] = lambda: test_settings
         with TestClient(app) as client:
-            personas_resp = client.get("/api/auth/demo-personas")
-            assert personas_resp.status_code == 200
-            assert len(personas_resp.json()) == 6
-
-            for persona_key in ("nassim", "samira", "ines", "evaluateur_interne", "mehdi", "sarah"):
-                demo_resp = client.post("/api/auth/demo-login", json={"persona": persona_key})
-                assert demo_resp.status_code == 200, f"Échec demo-login {persona_key}"
-                assert demo_resp.json()["access_token"]
+            assert client.get("/api/auth/demo-personas").status_code == 404
+            for email in (
+                "nassim@doxa.dz",
+                "samira@doxa.dz",
+                "ines@doxa.dz",
+                "eval.interne@doxa.dz",
+                "mehdi@doxa.dz",
+                "sarah.benali@email.dz",
+            ):
+                login_resp = client.post(
+                    "/api/auth/login",
+                    json={"email": email, "password": DEFAULT_DEMO_PASSWORD},
+                )
+                assert login_resp.status_code == 200, f"Échec login {email}"
+                assert login_resp.json()["access_token"]
     finally:
         _truncate_all_tables()
 

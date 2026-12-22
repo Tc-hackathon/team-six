@@ -21,6 +21,9 @@ export type PanelKind =
   | 'candidat-dossier'
   | 'offre-detail'
   | 'demande-detail'
+  | 'admin-users'
+  | 'account-security'
+  | 'analytics-dashboard'
   | 'custom';
 
 export interface PanelDescriptor {
