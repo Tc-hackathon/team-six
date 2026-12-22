@@ -282,20 +282,61 @@ describe('Bonus P1 Flows (FE-09)', () => {
       screen.getByText(/Points de vigilance détectés avant validation DRH/i),
     ).toBeInTheDocument();
 
-    // Saisie de texte libre directement dans Demande guidée
+    // Saisie de texte libre directement dans Demande guidée -> envoie et verrouille l'étape
     const freeTextarea = screen.getByLabelText(/Votre réponse libre pour la demande guidée/i);
     fireEvent.change(freeTextarea, { target: { value: 'Création de 2 postes à Oran' } });
     fireEvent.click(screen.getByRole('button', { name: /Envoyer ma réponse/i }));
+    expect(onSelectPrompt).toHaveBeenCalledTimes(1);
     expect(onSelectPrompt).toHaveBeenCalledWith('Création de 2 postes à Oran');
 
-    // Clic sur une réponse rapide -> renvoie directement le prompt au chat
-    fireEvent.click(screen.getByRole('button', { name: /Reclasser l'outil interne en FORMABLE/i }));
-    expect(onSelectPrompt).toHaveBeenCalledWith("Reclasser l'outil interne en FORMABLE");
+    // Une fois la réponse livrée, les boutons de l'étape précédente sont verrouillés
+    const lockedChoiceBtn = screen.getByRole('button', {
+      name: /Reclasser l'outil interne en FORMABLE/i,
+    });
+    expect(lockedChoiceBtn).toBeDisabled();
+    fireEvent.click(lockedChoiceBtn);
+    expect(onSelectPrompt).toHaveBeenCalledTimes(1);
 
-    // Bascule inline vers le formulaire pré-rempli sans quitter le chat
-    fireEvent.click(
-      screen.getByRole('button', { name: /Finaliser dans le formulaire & soumettre/i }),
+    // Sur un nouveau tour non répondu : bascule inline vers le formulaire pré-rempli
+    const onSelectPromptTurn2 = vi.fn();
+    render(
+      <QueryClientProvider client={client}>
+        <AuthProvider>
+          <MemoryRouter>
+            <GrillMeChatStudio
+              onSelectPrompt={(prompt) => {
+                onSelectPromptTurn2(prompt);
+              }}
+              directive={{
+                panel_id: 'demande_form',
+                title: 'Demande guidée — Tour 2',
+                params: {
+                  intitule: 'Développeur polyvalent',
+                  missions: ['Concevoir les API FastAPI'],
+                  criteres_indispensables: ['Expérience minimale de 5 ans'],
+                  auto_submit: false,
+                  grill_mode: true,
+                  grill_turn: 2,
+                  grill_completion_pct: 80,
+                  grill_ready: false,
+                  grill_questions: ['Confirmez les critères ?'],
+                  grill_quick_choices: ['Cause : Création de poste'],
+                },
+              }}
+            />
+          </MemoryRouter>
+        </AuthProvider>
+      </QueryClientProvider>,
     );
+
+    const finalizeButtons = screen.getAllByRole('button', {
+      name: /Finaliser dans le formulaire & soumettre/i,
+    });
+    const lastFinalizeBtn = finalizeButtons.at(-1);
+    expect(lastFinalizeBtn).toBeDefined();
+    if (lastFinalizeBtn) {
+      fireEvent.click(lastFinalizeBtn);
+    }
     expect(await screen.findByDisplayValue('Développeur polyvalent')).toBeInTheDocument();
   });
 });

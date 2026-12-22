@@ -58,6 +58,8 @@ export interface InlineChatSurfaceProps {
   userRole: UserRole;
   summaryText?: string;
   defaultExpanded?: boolean;
+  isLocked?: boolean;
+  isAnswered?: boolean;
   onSelectPrompt?: (prompt: string) => void;
 }
 
@@ -71,6 +73,8 @@ export function InlineChatSurface({
   userRole,
   summaryText,
   defaultExpanded = true,
+  isLocked = false,
+  isAnswered = false,
   onSelectPrompt,
 }: InlineChatSurfaceProps) {
   const [expandOverride, setExpandOverride] = useState<{
@@ -92,7 +96,14 @@ export function InlineChatSurface({
   switch (directive.panel_id) {
     case 'demande_form':
       if (userRole === 'manager' || userRole === 'admin') {
-        widget = <GrillMeChatStudio directive={directive} onSelectPrompt={onSelectPrompt} />;
+        widget = (
+          <GrillMeChatStudio
+            directive={directive}
+            isLocked={isLocked}
+            isAnswered={isAnswered}
+            onSelectPrompt={onSelectPrompt}
+          />
+        );
       }
       break;
 
@@ -116,7 +127,30 @@ export function InlineChatSurface({
 
     case 'offre_detail':
       if (userRole === 'recruteur' || userRole === 'admin') {
-        widget = <RecruiterOffersPanel initialOffreId={offreId} />;
+        const draftPrefill =
+          typeof params.draft_intitule === 'string' ||
+          typeof params.draft_missions === 'string' ||
+          typeof params.draft_qualifications === 'string'
+            ? {
+                intitule: typeof params.draft_intitule === 'string' ? params.draft_intitule : null,
+                lieu: typeof params.draft_lieu === 'string' ? params.draft_lieu : null,
+                missions: typeof params.draft_missions === 'string' ? params.draft_missions : null,
+                qualifications:
+                  typeof params.draft_qualifications === 'string'
+                    ? params.draft_qualifications
+                    : null,
+                conditions:
+                  typeof params.draft_conditions === 'string' ? params.draft_conditions : null,
+                pieces: readStringArray(params, 'draft_pieces'),
+              }
+            : null;
+        widget = (
+          <RecruiterOffersPanel
+            initialOffreId={offreId}
+            initialDemandeId={demandeId}
+            draftPrefill={draftPrefill}
+          />
+        );
       }
       break;
 
@@ -194,6 +228,9 @@ export function InlineChatSurface({
             <SparklesIcon size={13} />
           </span>
           <h3 className="inline-chat-surface__title">{title}</h3>
+          {isAnswered && directive.panel_id === 'demande_form' ? (
+            <span className="inline-chat-surface__locked-badge">Étape répondue</span>
+          ) : null}
         </div>
         <button
           type="button"

@@ -8,9 +8,11 @@ code exécutable ne provient du LLM.
 from __future__ import annotations
 
 from datetime import datetime
+from ipaddress import ip_address
 from typing import Annotated, Any, Literal
+from urllib.parse import urlparse
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from recrutement_api.modules.assistant.context import AssistantCode
 
@@ -264,6 +266,35 @@ class StrategySource(BaseModel):
     excerpt: str = Field(min_length=1, max_length=800)
     consulted_at: str | None = Field(default=None, max_length=40)
     stale_warning: bool = False
+
+    @field_validator("url")
+    @classmethod
+    def _validate_safe_public_url(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        trimmed = value.strip()
+        if not trimmed:
+            return None
+        parsed = urlparse(trimmed)
+        if parsed.scheme.lower() not in ("http", "https") or not parsed.hostname:
+            raise ValueError("Seules les URL publiques http:// ou https:// sont autorisées.")
+        host = parsed.hostname.lower().rstrip(".")
+        if host == "localhost" or host.endswith((".local", ".internal")):
+            raise ValueError("Les hôtes locaux ou privés sont interdits dans les sources web.")
+        try:
+            ip = ip_address(host)
+        except ValueError:
+            ip = None
+        if ip is not None and (
+            ip.is_private
+            or ip.is_loopback
+            or ip.is_unspecified
+            or ip.is_link_local
+            or ip.is_reserved
+            or ip.is_multicast
+        ):
+            raise ValueError("Les adresses IP privées ou loopback sont interdites.")
+        return trimmed
 
 
 class ChannelRecommendation(BaseModel):

@@ -10,6 +10,7 @@ Remplace LangSmith (interdit par l'audit Doxa pour protéger la confidentialité
 
 from __future__ import annotations
 
+import re
 import time
 from collections.abc import Sequence
 from typing import Any, cast
@@ -36,8 +37,27 @@ _SENSITIVE_KEY_MARKERS: tuple[str, ...] = (
     "authorization",
     "api_key",
     "apikey",
+    "cookie",
+    "bearer",
+    "credential",
+    "private_key",
+    "resend",
+    "smtp_pass",
 )
 _REDACTED = "[REDACTED]"
+_SECRET_VALUE_PATTERNS: tuple[re.Pattern[str], ...] = (
+    re.compile(r"Bearer\s+[A-Za-z0-9._\-]{12,}", re.IGNORECASE),
+    re.compile(r"\bsk-[A-Za-z0-9_\-]{12,}\b"),
+    re.compile(r"\bre_[A-Za-z0-9_\-]{12,}\b"),
+    re.compile(r"\beyJ[A-Za-z0-9_\-]{10,}\.[A-Za-z0-9_\-]{10,}\.[A-Za-z0-9_\-]{8,}\b"),
+)
+
+
+def _redact_string_secrets(raw: str) -> str:
+    cleaned = raw
+    for pattern in _SECRET_VALUE_PATTERNS:
+        cleaned = pattern.sub(_REDACTED, cleaned)
+    return cleaned
 
 
 def _is_sensitive_key(key: str) -> bool:
@@ -51,7 +71,8 @@ def _sanitize_value(value: Any, *, max_chars: int = 400, depth: int = 0) -> Any:
     if value is None or isinstance(value, (bool, int, float)):
         return value
     if isinstance(value, str):
-        return value if len(value) <= max_chars else f"{value[:max_chars]}…"
+        safe = _redact_string_secrets(value)
+        return safe if len(safe) <= max_chars else f"{safe[:max_chars]}…"
     if isinstance(value, dict):
         result: dict[str, Any] = {}
         for idx, (k, v) in enumerate(value.items()):

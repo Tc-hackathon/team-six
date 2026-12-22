@@ -1217,16 +1217,23 @@ def build_a9_preparation_graph(
             criteres_block = "\n".join(
                 f"- critere_id={c.critere_id} | libelle={c.libelle} "
                 f"| niveau={c.niveau_requis or 'N/A'}"
-                for c in criteres
+                for c in criteres[:12]
             )
-            passages_text = (
-                "\n\n".join(
+            # Budget tokens strict A9 : borne le nombre de passages CV et la taille par extrait
+            # tout en conservant des préfixes verbatim exacts pour le grounding des citations.
+            cv_blocks: list[str] = []
+            used_chars = 0
+            for p in passages[:6]:
+                excerpt = p.contenu[:700]
+                block = (
                     f"[document_id={p.document_id}, chunk_id={p.chunk_id}, "
-                    f"section={p.section or 'CV'}]\n{p.contenu}"
-                    for p in passages
+                    f"section={p.section or 'CV'}]\n{excerpt}"
                 )
-                or "Aucun extrait CV disponible."
-            )
+                if cv_blocks and used_chars + len(block) > 4200:
+                    break
+                cv_blocks.append(block)
+                used_chars += len(block)
+            passages_text = "\n\n".join(cv_blocks) or "Aucun extrait CV disponible."
             delimited_cv = delimit_untrusted_data(passages_text, label="CV_CANDIDAT")
             messages: list[BaseMessage] = [
                 SystemMessage(content=_QUESTIONS_SYSTEM_PROMPT),
@@ -1352,7 +1359,8 @@ def run_a9_preparation_workflow(
                 "thread_id": uuid4().hex,
                 "run_id": run_id or uuid4().hex,
                 "agent_user_context": context,
-            }
+            },
+            "recursion_limit": 12,
         },
     )
     raw_panel = final_state.get("open_panel")
@@ -1484,9 +1492,9 @@ def build_a9_evaluation_draft_graph(
 
         if llm is not None:
             criteres_block = "\n".join(
-                f"- critere_id={c.critere_id} | libelle={c.libelle}" for c in criteres
+                f"- critere_id={c.critere_id} | libelle={c.libelle}" for c in criteres[:12]
             )
-            delimited_notes = delimit_untrusted_data(notes_brutes, label="NOTES_EVALUATEUR")
+            delimited_notes = delimit_untrusted_data(notes_brutes[:4000], label="NOTES_EVALUATEUR")
             messages: list[BaseMessage] = [
                 SystemMessage(content=_FORMAT_NOTES_SYSTEM_PROMPT),
                 HumanMessage(
@@ -1614,7 +1622,8 @@ def run_a9_evaluation_draft_workflow(
                 "thread_id": uuid4().hex,
                 "run_id": run_id or uuid4().hex,
                 "agent_user_context": context,
-            }
+            },
+            "recursion_limit": 12,
         },
     )
     raw_panel = final_state.get("open_panel")

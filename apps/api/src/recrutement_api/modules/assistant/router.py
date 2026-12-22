@@ -55,6 +55,7 @@ def chat(
 @router.post(
     "/actions/{action_id}/approve",
     response_model=ActionApprovalResponse,
+    dependencies=[Depends(rate_limit("assistant_approve", max_requests=20, window_seconds=60))],
     summary="Confirmer ou refuser une action IA en attente de validation humaine",
 )
 def approve_action(
@@ -69,6 +70,7 @@ def approve_action(
 @router.get(
     "/runs/{run_id}",
     response_model=RunDetailResponse,
+    dependencies=[Depends(rate_limit("assistant_runs", max_requests=60, window_seconds=60))],
     summary="Consulter les traces locales d'une exécution IA (ai_run_logs)",
 )
 def read_run(
@@ -83,6 +85,7 @@ def read_run(
     "/feedback",
     response_model=FeedbackResponse,
     status_code=status.HTTP_201_CREATED,
+    dependencies=[Depends(rate_limit("assistant_feedback", max_requests=30, window_seconds=60))],
     summary="Enregistrer un retour utilisateur 👍/👎 sur une réponse de l'assistant",
 )
 def create_feedback(

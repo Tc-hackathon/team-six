@@ -17,7 +17,7 @@ from datetime import UTC, datetime, timedelta
 from typing import Any, Literal
 from uuid import uuid4
 
-from sqlmodel import Session
+from sqlmodel import Session, select
 
 from recrutement_api.modules.assistant.context import (
     AgentUserContext,
@@ -150,7 +150,11 @@ def _load_and_verify_pending_action(
     action_id: str,
     now: datetime,
 ) -> ActionEnAttente:
-    action = session.get(ActionEnAttente, action_id)
+    # Verrou ligne PostgreSQL (`SELECT ... FOR UPDATE`) pour empêcher toute double exécution
+    # concurrente (TOCTOU / double-clic) sur une même `action_en_attente`.
+    action = session.exec(
+        select(ActionEnAttente).where(ActionEnAttente.id == action_id).with_for_update()
+    ).first()
     if action is None:
         raise PendingActionNotFoundError(action_id)
 

@@ -115,7 +115,7 @@
   /* Dimensions de layout du shell 3 zones */
   --sidebar-width: 272px;
   --topbar-height: 52px;
-  --chat-max-width: 760px;
+  --chat-max-width: 960px;
   --panel-default-width: 460px;
   --panel-min-width: 340px;
   --panel-max-width: 760px;

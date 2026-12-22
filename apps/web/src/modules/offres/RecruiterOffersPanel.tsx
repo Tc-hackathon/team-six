@@ -1,34 +1,43 @@
 import { useMemo, useState } from 'react';
 
+import { useDrhDemandesQuery } from '@/modules/demandes';
 import { ApiError } from '@/shared/api/http';
 import { setActiveOffreContext, usePanelState } from '@/shared/panelStore';
-import { AlertTriangleIcon, BriefcaseIcon } from '@/shared/ui/Icons';
+import { AlertTriangleIcon, BriefcaseIcon, PlusIcon } from '@/shared/ui/Icons';
 import { EmptyState, ErrorState, LoadingState } from '@/shared/ui/StateViews';
 import { StatusBadge } from '@/shared/ui/StatusBadge';
 
+import { CreateOfferFromDemandeForm, type OfferDraftPrefill } from './CreateOfferFromDemandeForm';
 import { OfferAndStrategyDrawer, type StrategyPrefill } from './OfferAndStrategyDrawer';
 import { useOffresQuery } from './api';
 import type { OffreStatus, OffreSummaryRead } from './schemas';
 
 export interface RecruiterOffersPanelProps {
   initialOffreId?: number | null;
+  initialDemandeId?: number | null;
+  draftPrefill?: OfferDraftPrefill | null;
   prefillStrategy?: StrategyPrefill | null;
 }
 
 export function RecruiterOffersPanel({
   initialOffreId = null,
+  initialDemandeId = null,
+  draftPrefill = null,
   prefillStrategy = null,
 }: RecruiterOffersPanelProps) {
   const { activeOffreId } = usePanelState();
   const [statutFilter, setStatutFilter] = useState<OffreStatus | ''>('');
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedId, setSelectedId] = useState<number | null>(initialOffreId ?? activeOffreId);
+  const [preparingDemandeId, setPreparingDemandeId] = useState<number | null>(initialDemandeId);
 
   const listQuery = useOffresQuery({
     statut: statutFilter,
     q: searchQuery,
     limit: 50,
   });
+
+  const validatedDemandesQuery = useDrhDemandesQuery({ statut: 'OFFRE_EN_PREPARATION' });
 
   const sortedItems = useMemo(() => {
     const items = listQuery.data?.items ?? [];
@@ -43,6 +52,12 @@ export function RecruiterOffersPanel({
     return [...items].sort((a, b) => priority(a.statut) - priority(b.statut));
   }, [listQuery.data]);
 
+  const demandesReadyForOffer = useMemo(() => {
+    const existingDemandeIds = new Set(sortedItems.map((o) => o.demande_id));
+    const validated = validatedDemandesQuery.data?.items ?? [];
+    return validated.filter((d) => !existingDemandeIds.has(d.id));
+  }, [sortedItems, validatedDemandesQuery.data]);
+
   const resolvedSelectedId = useMemo(() => {
     if (selectedId !== null && sortedItems.some((item) => item.id === selectedId)) {
       return selectedId;
@@ -56,6 +71,7 @@ export function RecruiterOffersPanel({
   const synthCount = counts.EN_SYNTHESE ?? 0;
 
   function handleSelectOffer(offre: OffreSummaryRead) {
+    setPreparingDemandeId(null);
     setSelectedId(offre.id);
     setActiveOffreContext(offre.id, offre.intitule_courant);
   }
@@ -68,6 +84,14 @@ export function RecruiterOffersPanel({
             <strong>{listQuery.data?.total ?? 0}</strong> offre
             {(listQuery.data?.total ?? 0) > 1 ? 's' : ''}
           </span>
+          {demandesReadyForOffer.length > 0 ? (
+            <span className="drh-kpi-pill">
+              <strong>{demandesReadyForOffer.length}</strong> demande
+              {demandesReadyForOffer.length > 1 ? 's' : ''} validée
+              {demandesReadyForOffer.length > 1 ? 's' : ''} prête
+              {demandesReadyForOffer.length > 1 ? 's' : ''}
+            </span>
+          ) : null}
           {revisionCount > 0 ? (
             <span className="drh-kpi-pill rec-kpi-pill--warning">
               <AlertTriangleIcon size={12} />
@@ -82,6 +106,33 @@ export function RecruiterOffersPanel({
             <strong>{synthCount}</strong> en synthèse
           </span>
         </div>
+
+        {demandesReadyForOffer.length > 0 ? (
+          <div className="drh-ready-demandes" aria-label="Demandes validées prêtes pour une offre">
+            <p className="grill-studio__section-label">
+              Demandes validées par la DRH — prêtes pour création d’offre
+            </p>
+            <div className="ai-chip-row">
+              {demandesReadyForOffer.map((demande) => (
+                <button
+                  key={demande.id}
+                  type="button"
+                  className={`btn btn--sm ${
+                    preparingDemandeId === demande.id ? 'btn--primary' : 'btn--secondary'
+                  }`}
+                  onClick={() => {
+                    setPreparingDemandeId(demande.id);
+                  }}
+                >
+                  <PlusIcon size={12} />
+                  <span>
+                    Préparer l’offre : #{demande.id} · {demande.intitule_courant}
+                  </span>
+                </button>
+              ))}
+            </div>
+          </div>
+        ) : null}
 
         <div className="drh-filters">
           <div className="drh-filter-field">
@@ -122,6 +173,22 @@ export function RecruiterOffersPanel({
         </div>
       </div>
 
+      {preparingDemandeId !== null ? (
+        <CreateOfferFromDemandeForm
+          key={preparingDemandeId}
+          demandeId={preparingDemandeId}
+          draftPrefill={preparingDemandeId === initialDemandeId ? draftPrefill : null}
+          onCreated={(created) => {
+            setPreparingDemandeId(null);
+            setSelectedId(created.id);
+            setActiveOffreContext(created.id, created.current_version.intitule);
+          }}
+          onCancel={() => {
+            setPreparingDemandeId(null);
+          }}
+        />
+      ) : null}
+
       {listQuery.isPending ? (
         <LoadingState label="Chargement de vos recrutements…" compact />
       ) : listQuery.isError ? (
@@ -137,11 +204,17 @@ export function RecruiterOffersPanel({
           }}
         />
       ) : sortedItems.length === 0 ? (
-        <EmptyState
-          icon={<BriefcaseIcon size={20} />}
-          title="Aucune offre dans ce filtre"
-          description="Modifiez vos filtres ou attendez la validation d’une demande par la DRH."
-        />
+        preparingDemandeId === null ? (
+          <EmptyState
+            icon={<BriefcaseIcon size={20} />}
+            title="Aucune offre dans ce filtre"
+            description={
+              demandesReadyForOffer.length > 0
+                ? 'Cliquez sur une demande validée ci-dessus pour préparer et enregistrer votre première offre.'
+                : 'Modifiez vos filtres ou attendez la validation d’une demande par la DRH.'
+            }
+          />
+        ) : null
       ) : (
         <>
           <ul className="drh-list" aria-label="Mes recrutements actifs">

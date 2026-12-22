@@ -214,6 +214,19 @@ export const diffusionStrategyCreateSchema = z
   });
 export type DiffusionStrategyCreatePayload = z.infer<typeof diffusionStrategyCreateSchema>;
 
+export const offreCreateSchema = z.object({
+  fiche_version_id: z.number().int().positive().nullable().optional(),
+  intitule: z.string().trim().min(1, 'L’intitulé est obligatoire.').max(255),
+  missions: z.string().trim().min(1, 'Les missions sont obligatoires.').max(8000),
+  lieu: z.string().trim().min(1, 'Le lieu est obligatoire.').max(255),
+  qualifications: z.string().trim().min(1, 'Les qualifications sont obligatoires.').max(8000),
+  conditions: z.string().trim().min(1, 'Les conditions sont obligatoires.').max(4000),
+  pieces_requises: z
+    .array(typePieceRequiseSchema)
+    .min(1, 'Sélectionnez au moins une pièce requise.'),
+});
+export type OffreCreatePayload = z.infer<typeof offreCreateSchema>;
+
 export const offreVersionCreateSchema = z.object({
   fiche_version_id: z.number().int().positive().nullable().optional(),
   intitule: z.string().trim().min(1, 'L’intitulé est obligatoire.').max(255),
