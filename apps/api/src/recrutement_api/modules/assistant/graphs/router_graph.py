@@ -921,20 +921,8 @@ def build_a0_router_graph(
         return "go" if state.get("autorisee") else "refus"
 
     def node_cl_clarify(state: EtatRouteur, config: RunnableConfig) -> EtatRouteur:
-        """Nœud `cl` : laisse le copilote répondre en direct ou propose 2 choix clairs."""
+        """Nœud `cl` : demande de préciser avec au maximum 2 choix (zéro outil exécuté)."""
         user_ctx = extract_user_context(config)
-        if subgraph_dispatcher is not None:
-            copilot_state: EtatRouteur = {**state, "target_assistant": "A0"}
-            dispatched = subgraph_dispatcher(copilot_state, config)
-            if dispatched is not None:
-                return {
-                    "target_assistant": "A0",
-                    "reply_status": dispatched.get("reply_status", "OK"),
-                    "reply_message": dispatched.get("reply_message", ""),
-                    "open_panel": dispatched.get("open_panel"),
-                    "ui_blocks": dispatched.get("ui_blocks", []),
-                }
-
         choices = [c for c in state.get("clarification_choices", []) if c.strip()][
             :MAX_CLARIFICATION_CHOICES
         ]

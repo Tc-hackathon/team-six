@@ -50,7 +50,11 @@ from recrutement_api.modules.assistant.graphs.reschedule_workflow import (
     build_a6_action_graph,
     start_a6_action_workflow,
 )
-from recrutement_api.modules.assistant.graphs.router_graph import EtatRouteur, SubgraphDispatcher
+from recrutement_api.modules.assistant.graphs.router_graph import (
+    EtatRouteur,
+    SubgraphDispatcher,
+    _build_panel_directive,
+)
 from recrutement_api.modules.assistant.graphs.scheduling_agent import (
     build_a7_scheduling_agent,
     start_a7_scheduling_agent,
@@ -1662,6 +1666,9 @@ def _run_executive_copilot_reply(
     auth_user: AuthenticatedUser,
     message: str,
     requested_panel_id: str | None,
+    offre_id: int | None = None,
+    candidature_id: int | None = None,
+    entretien_id: int | None = None,
     llm_smart: StructuredChatModel | None,
 ) -> dict[str, Any] | None:
     """Réponse conversationnelle ultra-professionnelle ancrée sur les faits réels PostgreSQL."""
@@ -1704,32 +1711,58 @@ def _run_executive_copilot_reply(
     if not text_reply:
         return None
 
-    panel_titles: dict[str, str] = {
-        "demande_form": "Nouvelle demande",
-        "demandes_list": "Demandes de recrutement",
-        "offre_detail": "Mes offres",
-        "candidatures_kanban": "Candidatures",
-        "strategie_diffusion": "Stratégies de diffusion",
-        "planning_entretiens": "Planning des entretiens",
-        "evaluation_grille": "Grille d'évaluation",
-        "synthese_decision": "Synthèse et décisions",
-        "audit_timeline": "Journal d'audit",
-        "document_viewer": "Lecteur de document",
-    }
-    open_panel_dict: dict[str, Any] | None = None
-    if requested_panel_id and requested_panel_id in panel_titles:
-        open_panel_dict = OpenPanelDirective(
-            panel_id=cast(Any, requested_panel_id),
-            params={},
-            title=panel_titles[requested_panel_id],
-        ).model_dump(mode="json")
+    chosen_panel = requested_panel_id
+    if chosen_panel is None and offre_id is not None:
+        chosen_panel = "offre_detail"
+    panel_directive = _build_panel_directive(
+        cast(Any, chosen_panel),
+        offre_id=offre_id,
+        candidature_id=candidature_id,
+        entretien_id=entretien_id,
+    )
 
     return {
         "reply_status": "OK",
         "reply_message": text_reply,
-        "open_panel": open_panel_dict,
+        "open_panel": panel_directive.model_dump(mode="json") if panel_directive else None,
         "ui_blocks": [],
     }
+
+
+def handle_live_conversational_fallback(
+    session: Session,
+    *,
+    context: AgentUserContext,
+    message: str,
+    offre_id: int | None = None,
+    candidature_id: int | None = None,
+) -> dict[str, Any] | None:
+    """Traite en direct les messages conversationnels ou créations d'entretien hors routeur strict.
+
+    Retourne `None` si aucun LLM n'est configuré et que le message n'est pas une création
+    d'entretien, préservant ainsi la carte `CLARIFICATION_REQUIRED` en mode déterministe/CI.
+    """
+    auth_user = resolve_authenticated_user(session, context)
+    llm_smart = _resolve_llm_optional("smart")
+
+    direct_interview = _try_create_interview_from_chat(
+        session,
+        auth_user=auth_user,
+        message=message,
+        explicit_offre_id=offre_id,
+        explicit_candidature_id=candidature_id,
+        llm_smart=llm_smart,
+    )
+    if direct_interview is not None:
+        return direct_interview
+
+    return _run_executive_copilot_reply(
+        session,
+        auth_user=auth_user,
+        message=message,
+        requested_panel_id=None,
+        llm_smart=llm_smart,
+    )
 
 
 def _missing_param_response(title: str, reason: str, missing: list[str]) -> dict[str, Any]:
@@ -1791,6 +1824,9 @@ def build_live_subgraph_dispatcher(
                 auth_user=auth_user,
                 message=message,
                 requested_panel_id=state.get("requested_panel_id"),
+                offre_id=explicit_offre_id,
+                candidature_id=candidature_id,
+                entretien_id=entretien_id,
                 llm_smart=llm_smart,
             )
 
