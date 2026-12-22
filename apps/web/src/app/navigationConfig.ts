@@ -203,6 +203,16 @@ const PANELS: Readonly<Record<string, SidebarPanelItem>> = {
     icon: TableIcon,
     ownerTag: 'KPI',
   },
+  suiviDemandes: {
+    id: 'suivi-demandes',
+    kind: 'suivi-demandes',
+    label: 'Suivi des demandes',
+    subtitle: 'Avancement sur les 9 étapes selon votre rôle',
+    description:
+      'Suivez en temps réel l’avancement des demandes et recrutements accessibles à votre rôle.',
+    icon: ClipboardCheckIcon,
+    ownerTag: 'SUIVI',
+  },
 };
 
 function requirePanels(...keys: string[]): readonly SidebarPanelItem[] {
@@ -221,7 +231,12 @@ const ROLE_WORKSPACES: Readonly<Record<Exclude<UserRole, 'candidat'>, RoleWorksp
     tagline: 'Exprimez vos besoins, suivez l’avancement et co-validez les décisions.',
     composerPlaceholder:
       'Décrivez un besoin de recrutement ou posez une question sur vos demandes…',
-    panels: requirePanels('managerDemandes', 'managerNouvelleDemande', 'managerDecisions'),
+    panels: requirePanels(
+      'suiviDemandes',
+      'managerDemandes',
+      'managerNouvelleDemande',
+      'managerDecisions',
+    ),
     samplePrompts: [
       'J’ai besoin d’un développeur polyvalent',
       'Quelles demandes attendent une précision de ma part ?',
@@ -232,6 +247,7 @@ const ROLE_WORKSPACES: Readonly<Record<Exclude<UserRole, 'candidat'>, RoleWorksp
     tagline: 'Examinez les besoins, validez les stratégies et garantissez la traçabilité.',
     composerPlaceholder: 'Interrogez l’état des demandes, des stratégies ou du journal d’audit…',
     panels: requirePanels(
+      'suiviDemandes',
       'drhDemandes',
       'drhStrategies',
       'drhDecisions',
@@ -249,6 +265,7 @@ const ROLE_WORKSPACES: Readonly<Record<Exclude<UserRole, 'candidat'>, RoleWorksp
     tagline: 'Pilotez vos offres, vos candidatures et votre assistant RAG documentaire.',
     composerPlaceholder: 'Interrogez les CV de vos offres ou demandez une action de présélection…',
     panels: requirePanels(
+      'suiviDemandes',
       'recruteurOffres',
       'recruteurCandidatures',
       'recruteurSynthese',
@@ -263,7 +280,7 @@ const ROLE_WORKSPACES: Readonly<Record<Exclude<UserRole, 'candidat'>, RoleWorksp
   evaluateur_interne: {
     tagline: 'Orchestrez les entretiens sans conflit et affectez les bons évaluateurs.',
     composerPlaceholder: 'Demandez un planning d’entretiens ou signalez un désistement…',
-    panels: requirePanels('evalInternePlanning', 'evalInterneAffectations'),
+    panels: requirePanels('suiviDemandes', 'evalInternePlanning', 'evalInterneAffectations'),
     samplePrompts: [
       'Organiser les entretiens pour l’offre Data Analyst',
       'Replanifier les entretiens en conflit cette semaine',
@@ -273,7 +290,7 @@ const ROLE_WORKSPACES: Readonly<Record<Exclude<UserRole, 'candidat'>, RoleWorksp
   evaluateur: {
     tagline: 'Préparez vos entretiens assignés, déclarez vos créneaux et soumettez vos grilles.',
     composerPlaceholder: 'Préparez un entretien assigné ou consultez vos grilles à soumettre…',
-    panels: requirePanels('evalOpeEntretiens', 'evalOpeDisponibilites'),
+    panels: requirePanels('suiviDemandes', 'evalOpeEntretiens', 'evalOpeDisponibilites'),
     samplePrompts: [
       'Je me désiste mardi après-midi pour cause d’imprévu',
       'Préparer les questions ciblées de mon prochain entretien',
@@ -285,6 +302,7 @@ const ROLE_WORKSPACES: Readonly<Record<Exclude<UserRole, 'candidat'>, RoleWorksp
     composerPlaceholder: 'Posez une question ou ouvrez un espace d’administration…',
     panels: requirePanels(
       'adminUsers',
+      'suiviDemandes',
       'analyticsDashboard',
       'drhDemandes',
       'recruteurOffres',

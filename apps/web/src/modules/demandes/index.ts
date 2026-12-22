@@ -5,6 +5,7 @@ export { ManagerDemandeDrawer } from './ManagerDemandeDrawer';
 export { ManagerDemandesPanel } from './ManagerDemandesPanel';
 export { NineStepTimeline } from './NineStepTimeline';
 export { PrecisionResponseDrawer } from './PrecisionResponseDrawer';
+export { SuiviDemandesPanel } from './SuiviDemandesPanel';
 export {
   drhDemandesKeys,
   useDepartmentsQuery,

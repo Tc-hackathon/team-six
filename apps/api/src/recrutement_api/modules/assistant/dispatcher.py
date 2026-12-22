@@ -1332,6 +1332,10 @@ class _DirectInterviewIntent(BaseModel):
     candidate_name: str | None = Field(
         default=None, description="Nom ou prénom du candidat mentionné"
     )
+    evaluator_names: list[str] = Field(
+        default_factory=list,
+        description="Nom(s) ou prénom(s) des évaluateurs opérationnels mentionnés",
+    )
     interview_type: Literal["RH", "TECHNIQUE", "MANAGER", "TEST", "MISE_EN_SITUATION"] = Field(
         default="TECHNIQUE"
     )
@@ -1588,10 +1592,63 @@ def _try_create_interview_from_chat(
             "ui_blocks": [],
         }
 
+    # Sélection des évaluateurs opérationnels réels (obligatoire pour EntretienCreate)
+    from recrutement_api.modules.entretiens.schemas import EvaluationAssignmentCreate
+    from recrutement_api.modules.organisation.service import list_evaluateurs
+
+    all_evaluators = list_evaluateurs(session, include_all=True, limit=100, offset=0).items
+    matched_evaluators: list[Any] = []
+    if parsed.evaluator_names:
+        for raw_name in parsed.evaluator_names:
+            needle = _normalize_plain(raw_name)
+            if not needle:
+                continue
+            for ev in all_evaluators:
+                ev_label = _normalize_plain(f"{ev.prenom} {ev.nom} {ev.email}")
+                if needle in ev_label and ev not in matched_evaluators:
+                    matched_evaluators.append(ev)
+    else:
+        norm_msg = _normalize_plain(message)
+        for ev in all_evaluators:
+            full = _normalize_plain(f"{ev.prenom} {ev.nom}")
+            first = _normalize_plain(ev.prenom)
+            last = _normalize_plain(ev.nom)
+            if (
+                (full and full in norm_msg)
+                or (len(first) >= 3 and re.search(rf"\b{re.escape(first)}\b", norm_msg))
+                or (len(last) >= 3 and re.search(rf"\b{re.escape(last)}\b", norm_msg))
+            ) and ev not in matched_evaluators:
+                matched_evaluators.append(ev)
+
+    if not matched_evaluators:
+        if not all_evaluators:
+            return {
+                "reply_status": "MISSING_PARAMETER",
+                "reply_message": (
+                    "Aucun compte évaluateur opérationnel actif n'est encore enregistré sur la "
+                    "plateforme. Demandez à la DRH ou à l'Administrateur de créer au moins un "
+                    "compte évaluateur avant de planifier un entretien."
+                ),
+                "open_panel": None,
+                "ui_blocks": [],
+            }
+        ev_list = "\n".join(f"- **{ev.prenom} {ev.nom}** ({ev.email})" for ev in all_evaluators[:6])
+        return {
+            "reply_status": "MISSING_PARAMETER",
+            "reply_message": (
+                f"Pour enregistrer l'entretien de **{matched['full_name']}** "
+                f"le {parsed.date_iso} à {parsed.start_time}, précisez le ou les évaluateurs "
+                "opérationnels à affecter :\n\n"
+                f"{ev_list}"
+            ),
+            "open_panel": None,
+            "ui_blocks": [],
+        }
+
     end_dt = start_dt + timedelta(minutes=parsed.duration_minutes)
     payload = EntretienCreate(
         candidature_id=int(matched["candidature_id"]),
-        type=TypeEntretien(parsed.interview_type),
+        type=TypeEntretien(parsed.interview_type.lower()),
         debut=start_dt,
         fin=end_dt,
         duree_minutes=parsed.duration_minutes,
@@ -1599,7 +1656,10 @@ def _try_create_interview_from_chat(
         lieu_ou_lien=parsed.location_or_link
         or ("Visioconférence Doxa" if parsed.modalite == "visio" else "Siège Doxa"),
         consignes_candidat=parsed.notes,
-        assignments=[],
+        assignments=[
+            EvaluationAssignmentCreate(evaluator_id=ev.id, critere_ids=[])
+            for ev in matched_evaluators
+        ],
         auto_generate_slots=True,
         via_ia=True,
     )
@@ -1617,6 +1677,7 @@ def _try_create_interview_from_chat(
     date_fr = start_dt.strftime("%d/%m/%Y")
     heure_debut = start_dt.strftime("%H:%M")
     heure_fin = end_dt.strftime("%H:%M")
+    eval_names_str = ", ".join(f"{ev.prenom} {ev.nom}" for ev in matched_evaluators)
     return {
         "reply_status": "OK",
         "reply_message": (
@@ -1624,14 +1685,11 @@ def _try_create_interview_from_chat(
             f"({matched['offre_intitule']}) a été enregistré avec succès.\n\n"
             f"- **Référence** : Entretien #{created.id}\n"
             f"- **Créneau** : {date_fr} de {heure_debut} à {heure_fin} ({modalite_label})\n"
+            f"- **Évaluateur(s) affecté(s)** : {eval_names_str}\n"
             f"- **Statut du dossier** : passé en **Entretien planifié**\n\n"
-            "J'ouvre le planning des entretiens pour que vous puissiez le consulter immédiatement."
+            "Les évaluateurs affectés le retrouvent immédiatement dans « Mes entretiens »."
         ),
-        "open_panel": OpenPanelDirective(
-            panel_id="planning_entretiens",
-            params={"offre_id": int(matched["offre_id"])},
-            title=f"Planning · {matched['offre_intitule']}",
-        ).model_dump(mode="json"),
+        "open_panel": None,
         "ui_blocks": [],
     }
 
@@ -1769,6 +1827,121 @@ def _build_live_workspace_snapshot(
             logger.debug("Snapshot entretiens indisponible")
 
     return "\n".join(lines)
+
+
+def _build_inline_panel_chat_response(
+    session: Session,
+    *,
+    auth_user: AuthenticatedUser,
+    requested_panel_id: str | None,
+    offre_id: int | None = None,
+    candidature_id: int | None = None,
+    entretien_id: int | None = None,
+) -> dict[str, Any] | None:
+    """Affiche directement dans le chat les données réelles demandées (sans forcer de pop-up)."""
+    if requested_panel_id is None:
+        return None
+
+    panel_directive = _build_panel_directive(
+        cast(Any, requested_panel_id),
+        offre_id=offre_id,
+        candidature_id=candidature_id,
+        entretien_id=entretien_id,
+    )
+    panel_dump = panel_directive.model_dump(mode="json") if panel_directive else None
+
+    if requested_panel_id == "planning_entretiens":
+        try:
+            ent_page = list_entretiens(session, auth_user, offre_id=offre_id, limit=15, offset=0)
+        except Exception:
+            return None
+        if ent_page.total == 0:
+            msg = (
+                "Vous n'avez aucun entretien assigné pour le moment."
+                if auth_user.role == UserRole.EVALUATEUR
+                else "Aucun entretien n'est encore planifié sur la plateforme."
+            )
+            return {
+                "reply_status": "OK",
+                "reply_message": msg,
+                "open_panel": panel_dump,
+                "ui_blocks": [],
+            }
+        lines = [f"Voici votre planning ({ent_page.total} entretien(s)) :"]
+        for e in ent_page.items[:10]:
+            cand_label = e.candidat_nom or f"Dossier #{e.candidature_id}"
+            offre_label = f" · {e.offre_titre}" if e.offre_titre else ""
+            eval_names = ", ".join(
+                a.evaluator_nom or f"Évaluateur #{a.evaluator_id}"
+                for a in e.assignments
+                if a.status.value != "REVOQUEE"
+            )
+            eval_part = f" · Évaluateur(s) : {eval_names}" if eval_names else ""
+            lines.append(
+                f"- **{e.debut.strftime('%d/%m/%Y %H:%M')}-{e.fin.strftime('%H:%M')}** · "
+                f"{cand_label}{offre_label} ({e.type.value}, {e.modalite.value}) — "
+                f"**{e.statut.value}**{eval_part}"
+            )
+        return {
+            "reply_status": "OK",
+            "reply_message": "\n".join(lines),
+            "open_panel": panel_dump,
+            "ui_blocks": [],
+        }
+
+    if requested_panel_id == "demandes_list":
+        from recrutement_api.modules.demandes.service import list_demandes_suivi
+
+        try:
+            suivi = list_demandes_suivi(session, auth_user)
+        except Exception:
+            return None
+        if suivi.total == 0:
+            return {
+                "reply_status": "OK",
+                "reply_message": (
+                    "Aucune demande de recrutement n'est actuellement enregistrée "
+                    "dans votre périmètre."
+                ),
+                "open_panel": panel_dump,
+                "ui_blocks": [],
+            }
+        lines = [f"Suivi de vos demandes ({suivi.total}) :"]
+        for item in suivi.items[:10]:
+            lines.append(
+                f"- **Demande #{item.demande_id} — {item.intitule}** : "
+                f"Étape {item.etape_courante}/9 ({item.etape_libelle}) · {item.role_resume}"
+            )
+        return {
+            "reply_status": "OK",
+            "reply_message": "\n".join(lines),
+            "open_panel": panel_dump,
+            "ui_blocks": [],
+        }
+
+    if requested_panel_id == "offre_detail":
+        try:
+            offres_page = list_offres(session, auth_user, limit=12, offset=0)
+        except Exception:
+            return None
+        if offres_page.total == 0:
+            return {
+                "reply_status": "OK",
+                "reply_message": "Aucune offre d'emploi active n'est actuellement enregistrée.",
+                "open_panel": panel_dump,
+                "ui_blocks": [],
+            }
+        lines = [f"Offres actives ({offres_page.total}) :"]
+        for o in offres_page.items[:10]:
+            lines.append(f"- **Offre #{o.id} — {o.intitule_courant}** : statut {o.statut.value}")
+        return {
+            "reply_status": "OK",
+            "reply_message": "\n".join(lines),
+            "open_panel": panel_dump,
+            "ui_blocks": [],
+        }
+
+    return None
 
 
 def _run_executive_copilot_reply(
@@ -1967,11 +2140,23 @@ def build_live_subgraph_dispatcher(
             return direct_interview
 
         if target == "A0":
+            requested_panel = state.get("requested_panel_id")
+            if requested_panel in ("planning_entretiens", "demandes_list", "offre_detail"):
+                inline = _build_inline_panel_chat_response(
+                    session,
+                    auth_user=auth_user,
+                    requested_panel_id=requested_panel,
+                    offre_id=explicit_offre_id,
+                    candidature_id=candidature_id,
+                    entretien_id=entretien_id,
+                )
+                if inline is not None:
+                    return inline
             return _run_executive_copilot_reply(
                 session,
                 auth_user=auth_user,
                 message=message,
-                requested_panel_id=state.get("requested_panel_id"),
+                requested_panel_id=requested_panel,
                 offre_id=explicit_offre_id,
                 candidature_id=candidature_id,
                 entretien_id=entretien_id,

@@ -46,6 +46,11 @@ TABLES_TO_CLEAN: tuple[str, ...] = (
     "document_chunks",
     "experience_extraite",
     "documents",
+    "evaluation_assignments",
+    "proposed_slots",
+    "candidate_slot_tokens",
+    "entretiens",
+    "availability_slots",
     "candidature_transitions",
     "avis_manager",
     "candidatures",
@@ -391,3 +396,214 @@ def test_public_careers_manual_import_conversations_and_analytics(
     # Audit CSV réservé DRH/Admin (403 pour recruteur)
     assert client.get("/api/analytics/export/audit.csv", headers=rec_headers).status_code == 403
     assert client.get("/api/analytics/export/audit.csv", headers=drh_headers).status_code == 200
+
+
+def test_drh_no_department_real_evaluator_assignment_and_suivi_demandes(
+    prod_env: tuple[TestClient, _CaptureEmailTransport],
+) -> None:
+    """Vérifie DRH sans département, vrais évaluateurs -> Mes entretiens et Suivi par rôle."""
+    client, mailer = prod_env
+    admin_pwd = f"Adm-{secrets.token_urlsafe(8)}1!"
+    drh_pwd = f"Drh-{secrets.token_urlsafe(8)}1!"
+    eval_int_pwd = f"EvI-{secrets.token_urlsafe(8)}1!"
+    eval_op_pwd = f"EvO-{secrets.token_urlsafe(8)}1!"
+    mgr_pwd = f"Mgr-{secrets.token_urlsafe(8)}1!"
+    rec_pwd = f"Rec-{secrets.token_urlsafe(8)}1!"
+
+    with Session(get_engine()) as session:
+        bootstrap_production_admin(
+            session,
+            email="admin@entreprise.com",
+            password=admin_pwd,
+            nom="Admin",
+            prenom="Doxa",
+        )
+        dept = Department(nom="Tech & Produit", langues_defaut=["Français"])
+        session.add(dept)
+        session.commit()
+        session.refresh(dept)
+        assert dept.id is not None
+        dept_id = dept.id
+
+    admin_headers = _login(client, "admin@entreprise.com", admin_pwd)
+
+    # 1. Création d'un compte DRH : même si un département est envoyé, department_id DOIT être null
+    drh_create = client.post(
+        "/api/admin/users",
+        headers=admin_headers,
+        json={
+            "email": "samira.drh@entreprise.com",
+            "nom": "Khelifi",
+            "prenom": "Samira",
+            "role": "drh",
+            "department_id": dept_id,
+            "department_name": "Tech & Produit",
+            "password": drh_pwd,
+            "send_invitation_email": True,
+        },
+    )
+    assert drh_create.status_code == 201, drh_create.text
+    assert drh_create.json()["department_id"] is None
+    assert drh_create.json()["email_sent"] is True
+    assert any(m["to"] == "samira.drh@entreprise.com" for m in mailer.sent)
+
+    # 2. La DRH peut créer les comptes réels de l'entreprise via /api/admin/users
+    drh_headers = _login(client, "samira.drh@entreprise.com", drh_pwd)
+    for email, nom, prenom, role, pwd in [
+        ("nassim.mgr@entreprise.com", "Mansour", "Nassim", "manager", mgr_pwd),
+        ("ines.rec@entreprise.com", "Benali", "Inès", "recruteur", rec_pwd),
+        ("karim.evi@entreprise.com", "Taleb", "Karim", "evaluateur_interne", eval_int_pwd),
+        ("mehdi.evo@entreprise.com", "Haddad", "Mehdi", "evaluateur", eval_op_pwd),
+    ]:
+        resp = client.post(
+            "/api/admin/users",
+            headers=drh_headers,
+            json={
+                "email": email,
+                "nom": nom,
+                "prenom": prenom,
+                "role": role,
+                "department_id": dept_id,
+                "password": pwd,
+                "send_invitation_email": True,
+            },
+        )
+        assert resp.status_code == 201, resp.text
+        if role == "evaluateur":
+            mehdi_id = resp.json()["id"]
+        elif role == "manager":
+            nassim_id = resp.json()["id"]
+        elif role == "recruteur":
+            ines_id = resp.json()["id"]
+
+    # 3. Le compte réel Mehdi (sans compétences encore) est immédiatement visible
+    evi_headers = _login(client, "karim.evi@entreprise.com", eval_int_pwd)
+    dir_resp = client.get(
+        "/api/organisation/evaluateurs?niveau_min=0&include_all=true",
+        headers=evi_headers,
+    )
+    assert dir_resp.status_code == 200, dir_resp.text
+    ev_ids = [ev["id"] for ev in dir_resp.json()["items"]]
+    assert mehdi_id in ev_ids
+
+    # 4. Créer une demande validée + offre + candidature réelle, puis Karim affecte Mehdi
+    with Session(get_engine()) as session:
+        demande = Demande(
+            department_id=dept_id,
+            manager_id=nassim_id,
+            statut=DemandeStatus.OFFRE_EN_PREPARATION.value,
+            version_courante=1,
+        )
+        session.add(demande)
+        session.flush()
+        assert demande.id is not None
+        fv = FicheVersion(
+            demande_id=demande.id,
+            numero=1,
+            cause="creation_poste",
+            justification="Renfort backend",
+            intitule="Ingénieur Backend Python",
+            missions="API FastAPI et PostgreSQL",
+            responsabilites="Architecture et tests",
+            nb_postes=1,
+            lieux_json=[{"ville": "Alger", "nb_postes": 1}],
+            langues_json=["Français"],
+            type_contrat="CDI",
+            author_id=nassim_id,
+        )
+        session.add(fv)
+        session.flush()
+        assert fv.id is not None
+        offre = Offre(
+            demande_id=demande.id,
+            recruteur_id=ines_id,
+            fiche_version_id=fv.id,
+            statut=OffreStatus.EN_EVALUATION.value,
+            version_courante=1,
+        )
+        session.add(offre)
+        session.flush()
+        assert offre.id is not None
+        session.add(
+            OffreVersion(
+                offre_id=offre.id,
+                fiche_version_id=fv.id,
+                numero=1,
+                intitule="Ingénieur Backend Python",
+                missions="Conception API",
+                lieu="Alger",
+                qualifications="Python / FastAPI",
+                conditions="CDI Hybride",
+                pieces_requises=["cv"],
+                author_id=ines_id,
+            )
+        )
+        session.commit()
+        offre_id = offre.id
+
+    rec_headers = _login(client, "ines.rec@entreprise.com", rec_pwd)
+    cand_resp = client.post(
+        f"/api/offres/{offre_id}/candidatures",
+        headers=rec_headers,
+        data={
+            "nom": "Ziane",
+            "prenom": "Sarah",
+            "email": "sarah.ziane@example.com",
+            "canal_source": "INTERNE",
+        },
+        files={"cv": ("cv_sarah.pdf", _make_pdf_bytes(), "application/pdf")},
+    )
+    assert cand_resp.status_code == 201, cand_resp.text
+    candidature_id = cand_resp.json()["candidature_id"]
+
+    # Karim voit Sarah dans /api/entretiens/planifiables et planifie un entretien avec Mehdi
+    plan_resp = client.get("/api/entretiens/planifiables", headers=evi_headers)
+    assert plan_resp.status_code == 200
+    assert any(c["candidature_id"] == candidature_id for c in plan_resp.json())
+
+    create_ent = client.post(
+        "/api/entretiens",
+        headers=evi_headers,
+        json={
+            "candidature_id": candidature_id,
+            "type": "technique",
+            "modalite": "visio",
+            "lieu_ou_lien": "https://visio.doxa.dz/backend-1",
+            "debut": "2027-02-10T10:00:00Z",
+            "fin": "2027-02-10T11:00:00Z",
+            "duree_minutes": 60,
+            "assignments": [{"evaluator_id": mehdi_id, "critere_ids": []}],
+            "auto_generate_slots": True,
+        },
+    )
+    assert create_ent.status_code == 201, create_ent.text
+
+    # 5. Mehdi se connecte et reçoit immédiatement l'entretien dans "Mes entretiens" avec vrais noms
+    mehdi_headers = _login(client, "mehdi.evo@entreprise.com", eval_op_pwd)
+    mehdi_ents = client.get("/api/entretiens", headers=mehdi_headers)
+    assert mehdi_ents.status_code == 200
+    assert mehdi_ents.json()["total"] == 1
+    ent_item = mehdi_ents.json()["items"][0]
+    assert ent_item["candidat_nom"] == "Sarah Ziane"
+    assert ent_item["offre_titre"] == "Ingénieur Backend Python"
+    assert ent_item["assignments"][0]["evaluator_nom"] == "Mehdi Haddad"
+
+    # 6. Tous les rôles internes disposent de /api/demandes/suivi filtré selon leurs droits
+    mgr_headers = _login(client, "nassim.mgr@entreprise.com", mgr_pwd)
+    for role_name, hdrs in [
+        ("manager", mgr_headers),
+        ("drh", drh_headers),
+        ("recruteur", rec_headers),
+        ("evaluateur_interne", evi_headers),
+        ("evaluateur", mehdi_headers),
+        ("admin", admin_headers),
+    ]:
+        suivi_resp = client.get("/api/demandes/suivi", headers=hdrs)
+        assert suivi_resp.status_code == 200, f"Échec suivi pour {role_name}: {suivi_resp.text}"
+        body = suivi_resp.json()
+        assert body["role"] == role_name
+        assert body["total"] == 1
+        assert body["items"][0]["intitule"] == "Ingénieur Backend Python"
+        if role_name == "evaluateur":
+            assert body["items"][0]["candidatures_total"] is None
+            assert body["items"][0]["entretiens_total"] == 1

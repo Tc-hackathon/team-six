@@ -24,10 +24,13 @@ function formatShortSlot(slot: AvailabilitySlotRead): string {
 
 export function EvaluatorDirectoryPanel() {
   const [competenceSearch, setCompetenceSearch] = useState('');
-  const [niveauMin, setNiveauMin] = useState(4);
+  const [niveauMin, setNiveauMin] = useState(0);
   const [onlyAvailable, setOnlyAvailable] = useState(false);
 
-  const evaluatorsQuery = useEvaluateursDirectoryQuery({ niveauMin });
+  const evaluatorsQuery = useEvaluateursDirectoryQuery({
+    niveauMin,
+    includeAll: niveauMin === 0,
+  });
   const disposQuery = useDisponibilitesQuery({ disponible: true, limit: 100 });
 
   const slotsByUser = useMemo(() => {
@@ -88,6 +91,7 @@ export function EvaluatorDirectoryPanel() {
                 setNiveauMin(Number(event.target.value));
               }}
             >
+              <option value="0">Tous les évaluateurs actifs</option>
               <option value="4">Niveau ≥ 4 (éligibles RG-19)</option>
               <option value="5">Niveau 5 (experts uniquement)</option>
               <option value="3">Niveau ≥ 3</option>

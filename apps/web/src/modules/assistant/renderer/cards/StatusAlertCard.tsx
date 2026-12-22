@@ -17,14 +17,6 @@ const CODE_LABELS: Readonly<Record<StatusAlertCode, string>> = {
   ERROR: 'Incident technique',
 };
 
-const PARAMETER_LABELS: Readonly<Record<string, string>> = {
-  offre_id: 'Offre concernée',
-  demande_id: 'Demande de recrutement',
-  entretien_id: 'Entretien concerné',
-  candidature_id: 'Dossier candidat',
-  motif: 'Motif',
-};
-
 function AlertIcon({
   code,
   severity,
@@ -74,16 +66,6 @@ export function StatusAlertCard({ props, onSelectPrompt }: StatusAlertCardViewPr
       </header>
 
       <p className="ai-card__summary">{props.reason}</p>
-
-      {props.missing_parameters.length > 0 ? (
-        <div className="ai-chip-row" aria-label="Informations attendues">
-          {props.missing_parameters.map((param) => (
-            <span key={param} className="ai-chip ai-chip--warning">
-              {PARAMETER_LABELS[param] ?? param}
-            </span>
-          ))}
-        </div>
-      ) : null}
 
       {props.clarification_choices.length > 0 ? (
         <div className="ai-alert__choices" aria-label="Choix proposés">

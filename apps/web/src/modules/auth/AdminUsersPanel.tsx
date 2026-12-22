@@ -28,9 +28,16 @@ const ASSIGNABLE_ROLES: readonly UserRole[] = [
   'admin',
 ];
 
+const TRANSVERSE_NO_DEPARTMENT_ROLES: ReadonlySet<UserRole> = new Set(['drh', 'admin']);
+
 interface CreatedCredentialsNotice {
   email: string;
   password: string;
+  reason: string;
+}
+
+interface ResetLinkNotice {
+  url: string;
   reason: string;
 }
 
@@ -45,6 +52,7 @@ export function AdminUsersPanel() {
   const [createdCredentials, setCreatedCredentials] = useState<CreatedCredentialsNotice | null>(
     null,
   );
+  const [resetLinkNotice, setResetLinkNotice] = useState<ResetLinkNotice | null>(null);
   const [copiedNotice, setCopiedNotice] = useState(false);
 
   // Formulaire création utilisateur
@@ -135,8 +143,19 @@ export function AdminUsersPanel() {
     onSuccess: (res) => {
       setFeedback(res.message);
       setErrorMsg(null);
+      if (!res.email_sent && res.reset_url) {
+        setResetLinkNotice({
+          url: res.reset_url,
+          reason:
+            res.email_error ??
+            'L’envoi automatique d’email n’a pas abouti. Copiez ce lien de réinitialisation sécurisé (valide 30 min).',
+        });
+      } else {
+        setResetLinkNotice(null);
+      }
     },
     onError: (err) => {
+      setResetLinkNotice(null);
       setErrorMsg(err instanceof ApiError ? err.detail : 'Réinitialisation impossible.');
     },
   });
@@ -180,7 +199,8 @@ export function AdminUsersPanel() {
     setFeedback(null);
     setCreatedCredentials(null);
 
-    const trimmedDept = departmentInput.trim();
+    const isTransverseRole = TRANSVERSE_NO_DEPARTMENT_ROLES.has(role);
+    const trimmedDept = isTransverseRole ? '' : departmentInput.trim();
     const matchedDept = trimmedDept
       ? departments.find((d) => d.nom.toLowerCase() === trimmedDept.toLowerCase())
       : undefined;
@@ -190,8 +210,8 @@ export function AdminUsersPanel() {
       nom,
       prenom,
       role,
-      department_id: matchedDept ? matchedDept.id : null,
-      department_name: !matchedDept && trimmedDept ? trimmedDept : null,
+      department_id: isTransverseRole ? null : matchedDept ? matchedDept.id : null,
+      department_name: isTransverseRole ? null : !matchedDept && trimmedDept ? trimmedDept : null,
       password: password.trim() ? password : undefined,
       send_invitation_email: true,
     });
@@ -307,6 +327,51 @@ export function AdminUsersPanel() {
         </div>
       ) : null}
 
+      {resetLinkNotice ? (
+        <div
+          role="status"
+          className="panel-card"
+          style={{
+            border: '1.5px solid var(--accent)',
+            background: 'var(--bg-subtle)',
+            display: 'flex',
+            flexDirection: 'column',
+            gap: '0.45rem',
+          }}
+        >
+          <strong style={{ fontSize: '0.88rem' }}>
+            Lien de réinitialisation à transmettre au collaborateur
+          </strong>
+          <p style={{ margin: 0, fontSize: '0.8rem', color: 'var(--text-secondary)' }}>
+            {resetLinkNotice.reason}
+          </p>
+          <div
+            style={{
+              fontFamily: 'monospace',
+              fontSize: '0.8rem',
+              padding: '0.5rem 0.65rem',
+              borderRadius: '6px',
+              background: 'var(--color-bg-surface)',
+              border: '1px solid var(--border-subtle)',
+              wordBreak: 'break-all',
+            }}
+          >
+            {resetLinkNotice.url}
+          </div>
+          <div>
+            <button
+              type="button"
+              className="btn btn--secondary btn--sm"
+              onClick={() => {
+                void navigator.clipboard.writeText(resetLinkNotice.url);
+              }}
+            >
+              Copier le lien
+            </button>
+          </div>
+        </div>
+      ) : null}
+
       {tab === 'users' ? (
         <>
           <form
@@ -347,13 +412,23 @@ export function AdminUsersPanel() {
               }}
               required
             />
-            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.5rem' }}>
+            <div
+              style={{
+                display: 'grid',
+                gridTemplateColumns: TRANSVERSE_NO_DEPARTMENT_ROLES.has(role) ? '1fr' : '1fr 1fr',
+                gap: '0.5rem',
+              }}
+            >
               <select
                 className="field__input"
                 aria-label="Rôle"
                 value={role}
                 onChange={(e) => {
-                  setRole(e.target.value as UserRole);
+                  const nextRole = e.target.value as UserRole;
+                  setRole(nextRole);
+                  if (TRANSVERSE_NO_DEPARTMENT_ROLES.has(nextRole)) {
+                    setDepartmentInput('');
+                  }
                 }}
               >
                 {availableRoles.map((r) => (
@@ -362,24 +437,36 @@ export function AdminUsersPanel() {
                   </option>
                 ))}
               </select>
-              <div>
-                <input
-                  type="text"
-                  list={deptDatalistId}
-                  className="field__input"
-                  aria-label="Département"
-                  placeholder="Département (choisir ou saisir)…"
-                  value={departmentInput}
-                  onChange={(e) => {
-                    setDepartmentInput(e.target.value);
+              {TRANSVERSE_NO_DEPARTMENT_ROLES.has(role) ? (
+                <p
+                  style={{
+                    margin: 0,
+                    fontSize: '0.8rem',
+                    color: 'var(--text-secondary)',
                   }}
-                />
-                <datalist id={deptDatalistId}>
-                  {departments.map((dept) => (
-                    <option key={dept.id} value={dept.nom} />
-                  ))}
-                </datalist>
-              </div>
+                >
+                  Rôle transverse : aucun département rattaché.
+                </p>
+              ) : (
+                <div>
+                  <input
+                    type="text"
+                    list={deptDatalistId}
+                    className="field__input"
+                    aria-label="Département"
+                    placeholder="Département (choisir ou saisir)…"
+                    value={departmentInput}
+                    onChange={(e) => {
+                      setDepartmentInput(e.target.value);
+                    }}
+                  />
+                  <datalist id={deptDatalistId}>
+                    {departments.map((dept) => (
+                      <option key={dept.id} value={dept.nom} />
+                    ))}
+                  </datalist>
+                </div>
+              )}
             </div>
             <input
               type="password"

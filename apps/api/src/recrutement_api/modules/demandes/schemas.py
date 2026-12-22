@@ -182,3 +182,32 @@ class DemandeDetailRead(BaseModel):
     created_at: datetime
     versions: list[FicheVersionRead]
     precisions: list[DemandePrecisionRead]
+
+
+class DemandeSuiviItemRead(BaseModel):
+    demande_id: int
+    intitule: str
+    department_nom: str | None = None
+    statut_demande: DemandeStatus
+    statut_libelle: str
+    etape_courante: int = Field(ge=1, le=9)
+    etape_libelle: str
+    nb_postes: int
+    version_courante: int
+    created_at: datetime
+    offre_id: int | None = None
+    offre_statut: str | None = None
+    precisions_en_attente: int = 0
+    candidatures_total: int | None = None
+    candidatures_preselectionnees: int | None = None
+    entretiens_total: int | None = None
+    entretiens_confirmes: int | None = None
+    entretiens_a_reprogrammer: int | None = None
+    role_resume: str
+
+
+class DemandeSuiviListRead(BaseModel):
+    role: str
+    scope_description: str
+    items: list[DemandeSuiviItemRead]
+    total: int

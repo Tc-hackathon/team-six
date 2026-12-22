@@ -34,6 +34,8 @@ from recrutement_api.modules.demandes.schemas import (
     DemandeDetailRead,
     DemandeListRead,
     DemandePrecisionRead,
+    DemandeSuiviItemRead,
+    DemandeSuiviListRead,
     DemandeSummaryRead,
     ExamenDecision,
     ExaminerDemandeRequest,
@@ -973,3 +975,304 @@ def get_fiche_version_intitule(session: Session, fiche_version_id: int) -> str |
         select(FicheVersion.intitule).where(FicheVersion.id == fiche_version_id)
     ).first()
     return str(row) if row is not None else None
+
+
+# ---------------------------------------------------------------------------
+# Suivi consolidé des demandes sur les 9 étapes, strictement cloisonné par rôle
+# ---------------------------------------------------------------------------
+
+_ETAPE_LABELS: dict[int, str] = {
+    1: "Expression du besoin",
+    2: "Examen et lancement DRH",
+    3: "Définition du profil",
+    4: "Stratégie et diffusion",
+    5: "Réception des candidatures",
+    6: "Présélection",
+    7: "Évaluation des candidats",
+    8: "Synthèse des évaluations",
+    9: "Décision finale",
+}
+
+_SUIVI_SCOPE_DESCRIPTIONS: dict[UserRole, str] = {
+    UserRole.MANAGER: (
+        "Suivi en temps réel de vos propres demandes de recrutement (statuts, précisions DRH, "
+        "offre liée et avancée vers la décision finale)."
+    ),
+    UserRole.DRH: (
+        "Vue consolidée de toutes les demandes de recrutement de l'entreprise sur les 9 étapes "
+        "(examen, stratégies, évaluations et décisions finales)."
+    ),
+    UserRole.RECRUTEUR: (
+        "Suivi des demandes validées par la DRH dont vous pilotez l'offre, la stratégie de "
+        "diffusion, les candidatures et la synthèse."
+    ),
+    UserRole.EVALUATEUR_INTERNE: (
+        "Suivi des demandes arrivées en phase d'évaluation : candidats présélectionnés, "
+        "entretiens planifiés, confirmés ou à reprogrammer."
+    ),
+    UserRole.EVALUATEUR: (
+        "Suivi restreint aux seuls postes correspondant aux entretiens qui vous sont "
+        "activement assignés (moindre privilège ABAC)."
+    ),
+    UserRole.ADMIN: (
+        "Supervision transverse de l'ensemble des demandes et campagnes de recrutement."
+    ),
+}
+
+
+def _compute_etape_courante(
+    demande_statut: DemandeStatus,
+    offre_statut: str | None,
+    candidatures_preselectionnees: int,
+) -> tuple[int, str]:
+    if demande_statut == DemandeStatus.BROUILLON:
+        return 1, _ETAPE_LABELS[1]
+    if demande_statut in (
+        DemandeStatus.EN_EXAMEN_DRH,
+        DemandeStatus.PRECISION_DEMANDEE,
+        DemandeStatus.REFUSEE,
+    ):
+        return 2, _ETAPE_LABELS[2]
+    if offre_statut is None or offre_statut == "BROUILLON":
+        return 3, _ETAPE_LABELS[3]
+    if offre_statut in ("STRATEGIE_A_VALIDER", "REVISION_STRATEGIE_DEMANDEE"):
+        return 4, _ETAPE_LABELS[4]
+    if offre_statut == "OUVERTE_PRESELECTION":
+        step = 6 if candidatures_preselectionnees > 0 else 5
+        return step, _ETAPE_LABELS[step]
+    if offre_statut == "EN_EVALUATION":
+        return 7, _ETAPE_LABELS[7]
+    if offre_statut == "EN_SYNTHESE":
+        return 8, _ETAPE_LABELS[8]
+    return 9, _ETAPE_LABELS[9]
+
+
+def list_demandes_suivi(
+    session: Session,
+    current_user: AuthenticatedUser,
+) -> DemandeSuiviListRead:
+    """Retourne le suivi des demandes sur 9 étapes, filtré selon les permissions du rôle."""
+    from recrutement_api.modules.candidatures.service import list_offre_candidatures
+    from recrutement_api.modules.entretiens import list_entretiens
+    from recrutement_api.modules.offres.service import list_offres
+    from recrutement_api.modules.organisation.service import get_department_name
+
+    if current_user.role == UserRole.CANDIDAT:
+        raise DemandeForbiddenError(
+            "L'espace candidat dispose de son propre suivi de candidatures.",
+            code="ROLE_FORBIDDEN",
+        )
+
+    scope_desc = _SUIVI_SCOPE_DESCRIPTIONS.get(
+        current_user.role, "Suivi de l'avancement des recrutements."
+    )
+
+    # 1. Entretiens visibles selon le rôle (strictement filtrés ABAC pour `evaluateur`)
+    entretiens_by_offre: dict[int, list[Any]] = defaultdict(list)
+    try:
+        ent_page = list_entretiens(session, current_user, limit=100, offset=0)
+        for ent in ent_page.items:
+            if ent.offre_id is not None:
+                entretiens_by_offre[ent.offre_id].append(ent)
+    except Exception:
+        entretiens_by_offre = defaultdict(list)
+
+    # 2. Offres visibles (pour enrichissement et liaison demande <-> offre)
+    offre_by_demande: dict[int, Any] = {}
+    if current_user.role == UserRole.EVALUATEUR:
+        from recrutement_api.modules.offres.service import get_offre_audit_context
+
+        allowed_demande_ids: set[int] = set()
+        for oid in entretiens_by_offre:
+            did, _ = get_offre_audit_context(session, oid)
+            if did is not None:
+                allowed_demande_ids.add(did)
+                offre_by_demande[did] = {"id": oid, "statut": "EN_EVALUATION"}
+        if not allowed_demande_ids:
+            return DemandeSuiviListRead(
+                role=current_user.role.value,
+                scope_description=scope_desc,
+                items=[],
+                total=0,
+            )
+        demandes = list(
+            session.exec(
+                select(Demande)
+                .where(col(Demande.id).in_(sorted(allowed_demande_ids)))
+                .order_by(col(Demande.created_at).desc(), col(Demande.id).desc())
+            ).all()
+        )
+    else:
+        try:
+            offres_page = list_offres(session, current_user, limit=100, offset=0)
+            for offre in offres_page.items:
+                offre_by_demande[offre.demande_id] = {
+                    "id": offre.id,
+                    "statut": offre.statut.value,
+                }
+        except Exception:
+            offre_by_demande = {}
+
+        stmt = select(Demande)
+        if current_user.role == UserRole.MANAGER:
+            stmt = stmt.where(Demande.manager_id == current_user.id)
+        elif current_user.role in (UserRole.RECRUTEUR, UserRole.EVALUATEUR_INTERNE):
+            stmt = stmt.where(Demande.statut == DemandeStatus.OFFRE_EN_PREPARATION.value)
+        demandes = list(
+            session.exec(
+                stmt.order_by(col(Demande.created_at).desc(), col(Demande.id).desc()).limit(100)
+            ).all()
+        )
+
+    if not demandes:
+        return DemandeSuiviListRead(
+            role=current_user.role.value,
+            scope_description=scope_desc,
+            items=[],
+            total=0,
+        )
+
+    demande_ids = [_require_id(d.id, "demande") for d in demandes]
+    versions_rows = session.exec(
+        select(FicheVersion).where(col(FicheVersion.demande_id).in_(demande_ids))
+    ).all()
+    version_by_key: dict[tuple[int, int], FicheVersion] = {
+        (v.demande_id, v.numero): v for v in versions_rows
+    }
+
+    precisions_count_by_demande: dict[int, int] = defaultdict(int)
+    if current_user.role in (UserRole.MANAGER, UserRole.DRH, UserRole.ADMIN):
+        prec_rows = session.exec(
+            select(DemandePrecision).where(
+                col(DemandePrecision.demande_id).in_(demande_ids),
+                col(DemandePrecision.reponse).is_(None),
+            )
+        ).all()
+        for p in prec_rows:
+            precisions_count_by_demande[p.demande_id] += 1
+
+    items: list[DemandeSuiviItemRead] = []
+    for demande in demandes:
+        did = _require_id(demande.id, "demande")
+        offre_info = offre_by_demande.get(did)
+        if current_user.role == UserRole.EVALUATEUR_INTERNE and offre_info is None:
+            continue
+
+        statut = DemandeStatus(demande.statut)
+        cur_ver = version_by_key.get((did, demande.version_courante))
+        intitule = cur_ver.intitule if cur_ver is not None else f"Demande #{did}"
+        nb_postes = cur_ver.nb_postes if cur_ver is not None else 1
+        dept_nom = get_department_name(session, demande.department_id)
+
+        offre_id: int | None = int(offre_info["id"]) if offre_info is not None else None
+        offre_statut: str | None = str(offre_info["statut"]) if offre_info is not None else None
+
+        cand_total: int | None = None
+        cand_presel: int | None = None
+        if offre_id is not None and current_user.role in (
+            UserRole.DRH,
+            UserRole.RECRUTEUR,
+            UserRole.EVALUATEUR_INTERNE,
+            UserRole.MANAGER,
+            UserRole.ADMIN,
+        ):
+            try:
+                cands_page = list_offre_candidatures(
+                    session, offre_id=offre_id, page=1, page_size=100
+                )
+                cand_total = cands_page.total
+                cand_presel = sum(
+                    1
+                    for c in cands_page.items
+                    if c.statut.value
+                    in (
+                        "PRESELECTIONNEE",
+                        "ENTRETIEN_PLANIFIE",
+                        "REPORT_A_TRAITER",
+                        "REPROGRAMME",
+                        "EVALUEE",
+                        "EN_DECISION",
+                        "RETENUE",
+                    )
+                )
+            except Exception:
+                cand_total = None
+                cand_presel = None
+
+        ent_list = entretiens_by_offre.get(offre_id, []) if offre_id is not None else []
+        ent_total: int | None = len(ent_list) if offre_id is not None else None
+        ent_confirmes: int | None = (
+            sum(1 for e in ent_list if e.statut.value == "CONFIRME")
+            if offre_id is not None
+            else None
+        )
+        ent_report: int | None = (
+            sum(1 for e in ent_list if e.statut.value == "REPORT_A_TRAITER")
+            if offre_id is not None
+            else None
+        )
+
+        etape_num, etape_label = _compute_etape_courante(statut, offre_statut, cand_presel or 0)
+        prec_pending = precisions_count_by_demande.get(did, 0)
+
+        if current_user.role == UserRole.EVALUATEUR:
+            role_resume = (
+                f"{ent_total or 0} entretien(s) qui vous sont assignés "
+                f"({ent_confirmes or 0} confirmé(s))."
+            )
+        elif current_user.role == UserRole.EVALUATEUR_INTERNE:
+            role_resume = (
+                f"{cand_presel or 0} candidat(s) présélectionné(s) · "
+                f"{ent_total or 0} entretien(s) planifié(s)"
+                + (f" · {ent_report} report(s) à traiter" if ent_report and ent_report > 0 else "")
+                + "."
+            )
+        elif current_user.role == UserRole.MANAGER:
+            if prec_pending > 0:
+                role_resume = (
+                    f"{prec_pending} question(s) de précision DRH en attente de votre réponse."
+                )
+            else:
+                role_resume = f"Étape {etape_num}/9 : {etape_label} ({STATUT_LABELS[statut]})."
+        elif current_user.role == UserRole.RECRUTEUR:
+            role_resume = (
+                f"{cand_total or 0} candidature(s) reçue(s), {cand_presel or 0} présélectionnée(s)."
+            )
+        else:
+            role_resume = (
+                f"Étape {etape_num}/9 ({etape_label})"
+                + (f" · {cand_total} candidature(s)" if cand_total is not None else "")
+                + (f" · {ent_total} entretien(s)" if ent_total is not None else "")
+                + "."
+            )
+
+        items.append(
+            DemandeSuiviItemRead(
+                demande_id=did,
+                intitule=intitule,
+                department_nom=dept_nom,
+                statut_demande=statut,
+                statut_libelle=STATUT_LABELS[statut],
+                etape_courante=etape_num,
+                etape_libelle=etape_label,
+                nb_postes=nb_postes,
+                version_courante=demande.version_courante,
+                created_at=demande.created_at,
+                offre_id=offre_id,
+                offre_statut=offre_statut,
+                precisions_en_attente=prec_pending,
+                candidatures_total=cand_total,
+                candidatures_preselectionnees=cand_presel,
+                entretiens_total=ent_total,
+                entretiens_confirmes=ent_confirmes,
+                entretiens_a_reprogrammer=ent_report,
+                role_resume=role_resume,
+            )
+        )
+
+    return DemandeSuiviListRead(
+        role=current_user.role.value,
+        scope_description=scope_desc,
+        items=items,
+        total=len(items),
+    )

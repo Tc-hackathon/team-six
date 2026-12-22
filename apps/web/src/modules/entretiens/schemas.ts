@@ -47,6 +47,8 @@ export const evaluationAssignmentReadSchema = z.object({
   id: z.number().int(),
   entretien_id: z.number().int(),
   evaluator_id: z.number().int(),
+  evaluator_nom: z.string().nullable().optional(),
+  evaluator_email: z.string().nullable().optional(),
   critere_ids: z.array(z.number().int()).default([]),
   questions_json: z.array(z.record(z.string(), z.unknown())).default([]),
   status: evaluationAssignmentStatusSchema,
@@ -56,7 +58,9 @@ export type EvaluationAssignmentRead = z.infer<typeof evaluationAssignmentReadSc
 export const entretienReadSchema = z.object({
   id: z.number().int(),
   candidature_id: z.number().int(),
+  candidat_nom: z.string().nullable().optional(),
   offre_id: z.number().int().nullable(),
+  offre_titre: z.string().nullable().optional(),
   offre_version_id: z.number().int(),
   type: typeEntretienSchema,
   duree_minutes: z.number().int(),
@@ -73,6 +77,16 @@ export const entretienReadSchema = z.object({
   assignments: z.array(evaluationAssignmentReadSchema).default([]),
 });
 export type EntretienRead = z.infer<typeof entretienReadSchema>;
+
+export const planifiableCandidatureSchema = z.object({
+  candidature_id: z.number().int(),
+  offre_id: z.number().int(),
+  offre_titre: z.string(),
+  candidat_nom: z.string(),
+  candidat_email: z.string(),
+  statut: z.string(),
+});
+export type PlanifiableCandidatureRead = z.infer<typeof planifiableCandidatureSchema>;
 
 export const entretienListReadSchema = z.object({
   items: z.array(entretienReadSchema),

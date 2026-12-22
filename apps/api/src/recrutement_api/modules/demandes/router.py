@@ -13,6 +13,7 @@ from recrutement_api.modules.demandes.schemas import (
     DemandeCreate,
     DemandeDetailRead,
     DemandeListRead,
+    DemandeSuiviListRead,
     ExaminerDemandeRequest,
     FicheVersionRead,
     NewVersionRequest,
@@ -72,6 +73,21 @@ def list_demandes(
             limit=limit,
             offset=offset,
         )
+    except DemandeError as exc:
+        raise _raise_http(exc) from exc
+
+
+@router.get(
+    "/suivi",
+    response_model=DemandeSuiviListRead,
+    summary="Suivi des demandes sur les 9 étapes, strictement filtré selon le rôle connecté",
+)
+def read_demandes_suivi(
+    session: SessionDep,
+    current_user: CurrentUserDep,
+) -> DemandeSuiviListRead:
+    try:
+        return service.list_demandes_suivi(session, current_user)
     except DemandeError as exc:
         raise _raise_http(exc) from exc
 

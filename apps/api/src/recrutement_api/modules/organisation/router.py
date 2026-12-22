@@ -35,6 +35,10 @@ AdminOrDrhOrgDep = Annotated[
     AuthenticatedUser,
     Depends(require_roles(UserRole.ADMIN, UserRole.DRH)),
 ]
+EvaluatorCompetenceManagerDep = Annotated[
+    AuthenticatedUser,
+    Depends(require_roles(UserRole.ADMIN, UserRole.DRH, UserRole.EVALUATEUR_INTERNE)),
+]
 EvaluatorSearchUserDep = Annotated[
     AuthenticatedUser,
     Depends(
@@ -95,7 +99,8 @@ def read_evaluateurs(
     session: SessionDep,
     _: EvaluatorSearchUserDep,
     competence_id: Annotated[int | None, Query(ge=1)] = None,
-    niveau_min: Annotated[int, Query(ge=1, le=5)] = service.ELIGIBLE_EVALUATOR_MIN_LEVEL,
+    niveau_min: Annotated[int, Query(ge=0, le=5)] = service.ELIGIBLE_EVALUATOR_MIN_LEVEL,
+    include_all: Annotated[bool, Query()] = False,
     limit: Annotated[int, Query(ge=1, le=100)] = 50,
     offset: Annotated[int, Query(ge=0)] = 0,
 ) -> EvaluatorListRead:
@@ -103,6 +108,7 @@ def read_evaluateurs(
         session,
         competence_id=competence_id,
         niveau_min=niveau_min,
+        include_all=include_all,
         limit=limit,
         offset=offset,
     )
@@ -174,13 +180,13 @@ def create_competence(
 @router.put(
     "/evaluateurs/{user_id}/competences",
     response_model=list[UserCompetenceRead],
-    summary="Définit les compétences et niveaux (1..5) d'un évaluateur (Admin / DRH)",
+    summary="Définit les compétences (1..5) d'un évaluateur (Admin / DRH / Éval. interne)",
 )
 def put_user_competences(
     user_id: int,
     payload: UserCompetencesUpdate,
     session: SessionDep,
-    _: AdminOrDrhOrgDep,
+    _: EvaluatorCompetenceManagerDep,
 ) -> list[UserCompetenceRead]:
     try:
         return service.replace_user_competences(session, user_id, payload)

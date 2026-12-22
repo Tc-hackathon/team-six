@@ -357,16 +357,6 @@ export function ChatWorkspace({
           updatedAtLabel: replyTime,
           messages: [...thread.messages, assistantMessage],
         }));
-
-        // Si le routeur A0 renvoie une directive explicite d'ouverture de panneau
-        // sans carte interactive principale bloquante, ouvrir le tiroir latéral droit.
-        const hasInteractiveCards = response.ui_blocks.some((raw) => {
-          if (typeof raw !== 'object' || raw === null || !('type' in raw)) return false;
-          return (raw as { type?: unknown }).type !== 'run_log_drawer';
-        });
-        if (response.open_panel && response.status === 'OK' && !hasInteractiveCards) {
-          openPanelFromDirective(response.open_panel, user.role);
-        }
       },
       onError: (err) => {
         setLastFailedPrompt(text);

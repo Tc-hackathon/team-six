@@ -91,6 +91,7 @@ describe('ChatCentricShell', () => {
     await renderShell('manager', 'Nassim');
     const sidebar = screen.getByRole('complementary', { name: 'Navigation principale' });
 
+    expect(within(sidebar).getByRole('button', { name: 'Suivi des demandes' })).toBeInTheDocument();
     expect(within(sidebar).getByRole('button', { name: 'Mes demandes' })).toBeInTheDocument();
     expect(within(sidebar).getByRole('button', { name: 'Nouvelle demande' })).toBeInTheDocument();
     expect(within(sidebar).getByRole('button', { name: 'Décisions' })).toBeInTheDocument();
@@ -103,16 +104,21 @@ describe('ChatCentricShell', () => {
   it('filtre la barre latérale selon le rôle RBAC (drh, recruteur, évaluateurs)', async () => {
     const r1 = await renderShell('drh', 'Samira');
     let sidebar = screen.getByRole('complementary', { name: 'Navigation principale' });
+    expect(within(sidebar).getByRole('button', { name: 'Suivi des demandes' })).toBeInTheDocument();
     expect(
       within(sidebar).getByRole('button', { name: 'Demandes à examiner' }),
     ).toBeInTheDocument();
     expect(within(sidebar).getByRole('button', { name: 'Stratégies' })).toBeInTheDocument();
     expect(within(sidebar).getByRole('button', { name: 'Décisions' })).toBeInTheDocument();
     expect(within(sidebar).getByRole('button', { name: 'Journal d’audit' })).toBeInTheDocument();
+    expect(
+      within(sidebar).getByRole('button', { name: 'Comptes & Organisation' }),
+    ).toBeInTheDocument();
     r1.unmount();
 
     const r2 = await renderShell('recruteur', 'Inès');
     sidebar = screen.getByRole('complementary', { name: 'Navigation principale' });
+    expect(within(sidebar).getByRole('button', { name: 'Suivi des demandes' })).toBeInTheDocument();
     expect(within(sidebar).getByRole('button', { name: 'Mes offres' })).toBeInTheDocument();
     expect(within(sidebar).getByRole('button', { name: 'Candidatures' })).toBeInTheDocument();
     expect(within(sidebar).getByRole('button', { name: 'Synthèse' })).toBeInTheDocument();
@@ -120,12 +126,14 @@ describe('ChatCentricShell', () => {
 
     const r3 = await renderShell('evaluateur_interne', 'Karim');
     sidebar = screen.getByRole('complementary', { name: 'Navigation principale' });
+    expect(within(sidebar).getByRole('button', { name: 'Suivi des demandes' })).toBeInTheDocument();
     expect(within(sidebar).getByRole('button', { name: 'Planning' })).toBeInTheDocument();
     expect(within(sidebar).getByRole('button', { name: 'Affectations' })).toBeInTheDocument();
     r3.unmount();
 
     await renderShell('evaluateur', 'Mehdi');
     sidebar = screen.getByRole('complementary', { name: 'Navigation principale' });
+    expect(within(sidebar).getByRole('button', { name: 'Suivi des demandes' })).toBeInTheDocument();
     expect(within(sidebar).getByRole('button', { name: 'Mes entretiens' })).toBeInTheDocument();
     expect(within(sidebar).getByRole('button', { name: 'Disponibilités' })).toBeInTheDocument();
   });

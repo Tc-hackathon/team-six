@@ -41,6 +41,7 @@ from recrutement_api.modules.entretiens.schemas import (
     EntretienPreparationUpdate,
     EntretienRead,
     EntretienWithTokenRead,
+    PlanifiableCandidatureRead,
     ReprogrammerEntretienRequest,
 )
 
@@ -171,6 +172,22 @@ def delete_disponibilite(
 # ---------------------------------------------------------------------------
 # Entretiens
 # ---------------------------------------------------------------------------
+
+
+@router.get(
+    "/entretiens/planifiables",
+    response_model=list[PlanifiableCandidatureRead],
+    summary="Liste les candidatures actives planifiables avec nom du candidat et offre",
+)
+def read_planifiable_candidatures(
+    session: SessionDep,
+    current_user: CurrentUserDep,
+    offre_id: Annotated[int | None, Query(ge=1)] = None,
+) -> list[PlanifiableCandidatureRead]:
+    try:
+        return service.list_planifiable_candidatures(session, current_user, offre_id=offre_id)
+    except EntretienError as exc:
+        raise _raise_http(exc) from exc
 
 
 @router.get(
