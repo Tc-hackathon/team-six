@@ -21,7 +21,11 @@ from pydantic import BaseModel, Field
 from sqlmodel import Session
 
 from recrutement_api.modules.assistant.checkpointer import get_checkpointer
-from recrutement_api.modules.assistant.context import AgentUserContext, extract_user_context
+from recrutement_api.modules.assistant.context import (
+    ROLE_CAPABILITIES_HINT,
+    AgentUserContext,
+    extract_user_context,
+)
 from recrutement_api.modules.assistant.graphs.channels_agent import (
     ChannelHistoryStat,
     OffreAnonyme,
@@ -51,9 +55,11 @@ from recrutement_api.modules.assistant.graphs.reschedule_workflow import (
     start_a6_action_workflow,
 )
 from recrutement_api.modules.assistant.graphs.router_graph import (
+    ROLE_DISPLAY_LABELS,
     EtatRouteur,
     SubgraphDispatcher,
     _build_panel_directive,
+    detect_cross_role_forbidden_intent,
 )
 from recrutement_api.modules.assistant.graphs.scheduling_agent import (
     build_a7_scheduling_agent,
@@ -1514,18 +1520,28 @@ def _try_create_interview_from_chat(
 
     if matched is None:
         if not cands:
+            panel_id = (
+                "planning_entretiens"
+                if auth_user.role == UserRole.EVALUATEUR_INTERNE
+                else "candidatures_kanban"
+            )
+            panel_title = (
+                "Planning des entretiens"
+                if auth_user.role == UserRole.EVALUATEUR_INTERNE
+                else "Candidatures"
+            )
             return {
                 "reply_status": "MISSING_PARAMETER",
                 "reply_message": (
-                    "Aucune candidature n'est encore enregistrée sur vos offres actives. "
-                    "Ajoutez d'abord une candidature (via le Portail Carrières `/carrieres` ou "
-                    "l'espace « Candidatures »), puis je pourrai planifier son entretien "
-                    "directement depuis cette conversation."
+                    "Aucune candidature n'est encore enregistrée sur une offre active. "
+                    "Dès qu'une offre publiée disposera de candidatures présélectionnées, "
+                    "je pourrai planifier l'entretien et affecter les évaluateurs directement "
+                    "depuis cette conversation."
                 ),
                 "open_panel": OpenPanelDirective(
-                    panel_id="candidatures_kanban",
+                    panel_id=panel_id,
                     params={},
-                    title="Candidatures",
+                    title=panel_title,
                 ).model_dump(mode="json"),
                 "ui_blocks": [],
             }
@@ -1620,42 +1636,137 @@ def _try_create_interview_from_chat(
     }
 
 
+ROLE_COPILOT_RULES: dict[str, dict[str, str]] = {
+    "manager": {
+        "label": "Manager",
+        "allowed": (
+            "formuler et structurer une demande de recrutement avec critères pondérés, "
+            "suivre l'avancement de ses propres demandes, répondre aux demandes de précisions "
+            "de la DRH et consulter ses dossiers autorisés."
+        ),
+        "forbidden": (
+            "valider ou refuser une demande (DRH), rédiger ou publier une offre (Recruteur), "
+            "présélectionner ou écarter des candidats (Recruteur), organiser le planning "
+            "d'entretiens ou affecter des évaluateurs (Évaluateur interne), remplir une grille "
+            "d'évaluation opérationnelle, consulter le journal d'audit global ou gérer les comptes."
+        ),
+    },
+    "drh": {
+        "label": "DRH",
+        "allowed": (
+            "examiner, valider ou refuser les demandes de recrutement, valider la stratégie de "
+            "diffusion ou le recours à un cabinet, consulter la synthèse des évaluations et les "
+            "divergences pour arbitrer la décision finale, consulter les dossiers/CV, consulter "
+            "le journal d'audit et gérer les comptes utilisateurs."
+        ),
+        "forbidden": (
+            "formuler une demande opérationnelle à la place d'un Manager, organiser directement "
+            "les créneaux d'entretiens ou affecter des évaluateurs (Évaluateur interne), ou "
+            "remplir une grille d'évaluation opérationnelle."
+        ),
+    },
+    "recruteur": {
+        "label": "Recruteur",
+        "allowed": (
+            "rédiger et piloter les offres d'emploi à partir des demandes validées, définir la "
+            "stratégie de canaux de diffusion, analyser et filtrer les CV (recherche sourcée), "
+            "présélectionner ou écarter des candidatures (avec confirmation) et consulter la "
+            "synthèse d'une offre."
+        ),
+        "forbidden": (
+            "créer ou formuler une demande de recrutement (réservé au Manager), valider une "
+            "demande ou arbitrer la décision finale (DRH), organiser le planning d'entretiens ou "
+            "affecter des évaluateurs (Évaluateur interne), remplir une grille d'évaluation "
+            "opérationnelle, consulter le journal d'audit global ou gérer les comptes."
+        ),
+    },
+    "evaluateur_interne": {
+        "label": "Évaluateur interne",
+        "allowed": (
+            "organiser le planning des entretiens sans conflit, créer ou reprogrammer un "
+            "entretien, affecter les évaluateurs opérationnels aux entretiens et consulter les "
+            "CV/dossiers des candidats sur les offres à planifier."
+        ),
+        "forbidden": (
+            "créer, lancer ou formuler une demande de recrutement (réservé aux Managers), "
+            "rédiger ou publier une offre ou définir la stratégie de diffusion (Recruteur), "
+            "présélectionner ou écarter un candidat (Recruteur), valider une demande ou arbitrer "
+            "la décision finale (DRH), consulter le journal d'audit global ou gérer les comptes."
+        ),
+    },
+    "evaluateur": {
+        "label": "Évaluateur opérationnel",
+        "allowed": (
+            "consulter uniquement ses entretiens assignés et les dossiers/CV des candidats qui "
+            "lui sont confiés, préparer des questions d'entretien ciblées, mettre en forme le "
+            "brouillon de sa grille d'évaluation et déclarer une indisponibilité ou demander "
+            "une reprogrammation."
+        ),
+        "forbidden": (
+            "créer ou formuler une demande de recrutement (Manager), rédiger ou publier une "
+            "offre (Recruteur), présélectionner ou écarter un candidat, organiser le planning "
+            "global ou affecter d'autres évaluateurs (Évaluateur interne), valider une demande "
+            "ou arbitrer la décision finale (DRH), consulter le journal d'audit global ou gérer "
+            "les comptes."
+        ),
+    },
+    "admin": {
+        "label": "Administrateur",
+        "allowed": (
+            "administrer les comptes et départements, superviser l'ensemble des demandes, "
+            "offres, entretiens, synthèses et le journal d'audit complet."
+        ),
+        "forbidden": "aucune restriction opérationnelle sur les espaces internes.",
+    },
+}
+
+
 def _build_live_workspace_snapshot(
     session: Session,
     auth_user: AuthenticatedUser,
 ) -> str:
-    """Construit un résumé factuel concis de l'état réel en base PostgreSQL."""
+    """Construit un résumé factuel concis strictement filtré selon le rôle connecté."""
+    role_key = auth_user.role.value
+    role_label = ROLE_COPILOT_RULES.get(role_key, {}).get("label", role_key)
     lines: list[str] = [
-        f"Utilisateur connecté : {auth_user.prenom} {auth_user.nom} "
-        f"(rôle : {auth_user.role.value}).",
+        f"Utilisateur connecté : {auth_user.prenom} {auth_user.nom} (rôle : {role_label}).",
         f"Date du jour (UTC) : {datetime.now(UTC).strftime('%Y-%m-%d')}.",
     ]
-    try:
-        demandes_page = list_demandes(session, auth_user, limit=8, offset=0)
-        lines.append(f"Demandes de recrutement visibles : {demandes_page.total}.")
-        for d in demandes_page.items[:5]:
-            lines.append(f"  - Demande #{d.id} : {d.intitule_courant} (statut : {d.statut})")
-    except Exception:
-        logger.debug("Snapshot demandes indisponible")
 
-    try:
-        offres_page = list_offres(session, auth_user, limit=8, offset=0)
-        lines.append(f"Offres visibles : {offres_page.total}.")
-        for o in offres_page.items[:5]:
-            lines.append(f"  - Offre #{o.id} : {o.intitule_courant} (statut : {o.statut})")
-    except Exception:
-        logger.debug("Snapshot offres indisponible")
+    if role_key in ("manager", "drh", "admin"):
+        try:
+            demandes_page = list_demandes(session, auth_user, limit=8, offset=0)
+            lines.append(f"Demandes de recrutement visibles : {demandes_page.total}.")
+            for d in demandes_page.items[:5]:
+                lines.append(f"  - Demande #{d.id} : {d.intitule_courant} (statut : {d.statut})")
+        except Exception:
+            logger.debug("Snapshot demandes indisponible")
 
-    try:
-        ent_page = list_entretiens(session, auth_user, limit=8, offset=0)
-        lines.append(f"Entretiens visibles : {ent_page.total}.")
-        for e in ent_page.items[:5]:
-            lines.append(
-                f"  - Entretien #{e.id} (dossier #{e.candidature_id}, {e.type}) : "
-                f"{e.debut.strftime('%d/%m/%Y %H:%M')} — statut : {e.statut}"
+    if role_key in ("recruteur", "drh", "evaluateur_interne", "admin"):
+        try:
+            offres_page = list_offres(session, auth_user, limit=8, offset=0)
+            lines.append(f"Offres actives visibles : {offres_page.total}.")
+            for o in offres_page.items[:5]:
+                lines.append(f"  - Offre #{o.id} : {o.intitule_courant} (statut : {o.statut})")
+        except Exception:
+            logger.debug("Snapshot offres indisponible")
+
+    if role_key in ("evaluateur_interne", "evaluateur", "drh", "admin"):
+        try:
+            ent_page = list_entretiens(session, auth_user, limit=8, offset=0)
+            label_ent = (
+                "Entretiens qui vous sont assignés"
+                if role_key == "evaluateur"
+                else "Entretiens planifiés visibles"
             )
-    except Exception:
-        logger.debug("Snapshot entretiens indisponible")
+            lines.append(f"{label_ent} : {ent_page.total}.")
+            for e in ent_page.items[:5]:
+                lines.append(
+                    f"  - Entretien #{e.id} (dossier #{e.candidature_id}, {e.type}) : "
+                    f"{e.debut.strftime('%d/%m/%Y %H:%M')} — statut : {e.statut}"
+                )
+        except Exception:
+            logger.debug("Snapshot entretiens indisponible")
 
     return "\n".join(lines)
 
@@ -1671,28 +1782,38 @@ def _run_executive_copilot_reply(
     entretien_id: int | None = None,
     llm_smart: StructuredChatModel | None,
 ) -> dict[str, Any] | None:
-    """Réponse conversationnelle ultra-professionnelle ancrée sur les faits réels PostgreSQL."""
+    """Réponse conversationnelle ultra-professionnelle strictement bornée au rôle RBAC."""
     if llm_smart is None:
         return None
 
+    role_key = auth_user.role.value
+    rules = ROLE_COPILOT_RULES.get(role_key, ROLE_COPILOT_RULES["recruteur"])
     snapshot = _build_live_workspace_snapshot(session, auth_user)
     system_prompt = (
         "Tu es l'assistant exécutif de la plateforme Doxa Recrutement.\n"
-        "Règles absolues de ton et de qualité :\n"
-        "1. Réponds toujours en français professionnel, clair, concis, courtois et "
-        "orienté action.\n"
-        "2. Ne mentionne JAMAIS de termes techniques ou internes (aucune mention de A0, A1, A2, "
-        "A3, A4, A5, A6, A7, A8, A9, LangGraph, RAG, routeur, sous-graphe, payload, API, SQL).\n"
-        "3. Appuie-toi uniquement sur les faits réels fournis ci-dessous ; n'invente jamais de "
-        "candidat, d'offre ou d'entretien.\n"
-        "4. Si la base est encore vide sur un sujet, dis-le sobrement et indique exactement la "
-        "première étape concrète à réaliser.\n"
-        "5. Format : texte sobre en 2 à 5 phrases courtes, sans émoji, sans titre markdown, "
-        "sans séparateur ; liste à puces uniquement si elle apporte une vraie clarté.\n"
-        "6. Si l'utilisateur demande d'effectuer une action (ex. planifier un entretien, créer "
-        "une demande, analyser des CV), guide-le précisément ou confirme l'ouverture de l'espace "
-        "adapté.\n\n"
-        f"ÉTAT RÉEL DE LA PLATEFORME :\n{snapshot}"
+        f"RÔLE DE L'UTILISATEUR : {rules['label']}.\n"
+        f"ACTIONS AUTORISÉES POUR CE RÔLE : {rules['allowed']}\n"
+        f"ACTIONS STRICTEMENT INTERDITES POUR CE RÔLE : {rules['forbidden']}\n\n"
+        "Règles absolues de sécurité RBAC, de ton et de qualité :\n"
+        "1. Respecte STRICTEMENT le périmètre du rôle ci-dessus. Ne propose, n'amorce et ne "
+        "guide JAMAIS une action appartenant aux actions interdites (par exemple, ne propose "
+        "jamais à un Évaluateur interne ou à un Recruteur de créer ou rédiger une demande de "
+        "recrutement). Si l'utilisateur demande une action hors périmètre, refuse poliment en "
+        "une phrase en précisant quel rôle en a la charge, puis rappelle brièvement ce que son "
+        "rôle permet.\n"
+        "2. Lors d'une salutation (ex. « bonjour », « salut »), accueille l'utilisateur "
+        "uniquement sur le périmètre concret de SON rôle et des données réellement visibles "
+        "pour lui ci-dessous.\n"
+        "3. Réponds toujours en français professionnel, clair, concis, courtois et orienté "
+        "action.\n"
+        "4. Ne mentionne JAMAIS de termes techniques ou internes (aucune mention de A0..A9, "
+        "offre_id, demande_id, entretien_id, MISSING_PARAMETER, FORBIDDEN, LangGraph, RAG, "
+        "routeur, sous-graphe, payload, API, SQL).\n"
+        "5. Appuie-toi uniquement sur les faits réels fournis ci-dessous ; n'invente jamais de "
+        "candidat, d'offre, de demande ou d'entretien.\n"
+        "6. Format : texte sobre en 2 à 4 phrases courtes, sans émoji, sans titre markdown, "
+        "sans séparateur ; liste à puces uniquement si elle apporte une vraie clarté.\n\n"
+        f"ÉTAT RÉEL ACCESSIBLE POUR CE RÔLE :\n{snapshot}"
     )
 
     try:
@@ -1742,6 +1863,27 @@ def handle_live_conversational_fallback(
     Retourne `None` si aucun LLM n'est configuré et que le message n'est pas une création
     d'entretien, préservant ainsi la carte `CLARIFICATION_REQUIRED` en mode déterministe/CI.
     """
+    forbidden_hit = detect_cross_role_forbidden_intent(message, role=context.role)
+    if forbidden_hit is not None:
+        role_label = ROLE_DISPLAY_LABELS.get(context.role, context.role)
+        capability_hint = ROLE_CAPABILITIES_HINT.get(context.role, "")
+        reason = f"Action non autorisée pour le rôle {role_label}. {forbidden_hit.raison}".strip()
+        alert = StatusAlertCardBlock(
+            props=StatusAlertCardProps(
+                code="FORBIDDEN",
+                severity="error",
+                title="Action non autorisée pour votre rôle",
+                reason=reason,
+                recommended_actions=[capability_hint] if capability_hint else [],
+            )
+        )
+        return {
+            "reply_status": "FORBIDDEN",
+            "reply_message": f"{reason} {capability_hint}".strip(),
+            "open_panel": None,
+            "ui_blocks": [alert.model_dump(mode="json")],
+        }
+
     auth_user = resolve_authenticated_user(session, context)
     llm_smart = _resolve_llm_optional("smart")
 
@@ -1765,20 +1907,26 @@ def handle_live_conversational_fallback(
     )
 
 
-def _missing_param_response(title: str, reason: str, missing: list[str]) -> dict[str, Any]:
+def _missing_param_response(
+    title: str,
+    reason: str,
+    missing: list[str] | None = None,
+    *,
+    open_panel: OpenPanelDirective | None = None,
+) -> dict[str, Any]:
     alert = StatusAlertCardBlock(
         props=StatusAlertCardProps(
             code="MISSING_PARAMETER",
             severity="info",
             title=title,
             reason=reason,
-            missing_parameters=missing,
+            missing_parameters=missing or [],
         )
     )
     return {
         "reply_status": "MISSING_PARAMETER",
         "reply_message": reason,
-        "open_panel": None,
+        "open_panel": open_panel.model_dump(mode="json") if open_panel else None,
         "ui_blocks": [alert.model_dump(mode="json")],
     }
 
@@ -1917,10 +2065,11 @@ def build_live_subgraph_dispatcher(
                 return _missing_param_response(
                     "Demande validée requise",
                     (
-                        "Sélectionnez une demande validée ou une offre active "
-                        "pour rédiger le brouillon d'offre."
+                        "Aucune demande validée n'est disponible pour rédiger un brouillon "
+                        "d'offre. Sélectionnez une demande approuvée par la DRH ou ouvrez "
+                        "l'espace « Mes offres »."
                     ),
-                    ["demande_id"],
+                    [],
                 )
             a2_res = run_a2_offer_draft_workflow(
                 context=context,
@@ -1942,12 +2091,13 @@ def build_live_subgraph_dispatcher(
         if target == "A3":
             if offre_id is None:
                 return _missing_param_response(
-                    "Offre active requise",
+                    "Aucune offre sélectionnée",
                     (
-                        "Sélectionnez une offre dans le panneau « Mes offres » "
-                        "pour calculer la stratégie de canaux."
+                        "Aucune offre active n'est actuellement sélectionnée. Ouvrez l'espace "
+                        "« Mes offres » pour choisir l'offre sur laquelle préparer la stratégie "
+                        "de diffusion."
                     ),
-                    ["offre_id"],
+                    [],
                 )
             a3_res = run_a3_channels_agent(
                 context=context,
@@ -1991,10 +2141,37 @@ def build_live_subgraph_dispatcher(
 
         if target == "A7":
             if offre_id is None:
+                available_offres = list_offres(session, auth_user, limit=5, offset=0)
+                if available_offres.total == 0:
+                    return _missing_param_response(
+                        "Aucune offre active à planifier",
+                        (
+                            "Il n'y a actuellement aucune offre active ni candidature prête "
+                            "pour un entretien sur la plateforme. Dès qu'une offre sera publiée "
+                            "et que des candidats seront présélectionnés, vous pourrez planifier "
+                            "les créneaux et affecter les évaluateurs opérationnels depuis le "
+                            "planning."
+                        ),
+                        [],
+                        open_panel=OpenPanelDirective(
+                            panel_id="planning_entretiens",
+                            params={},
+                            title="Planning & affectations",
+                        ),
+                    )
+                offres_list = ", ".join(o.intitule_courant for o in available_offres.items[:4])
                 return _missing_param_response(
-                    "Offre requise pour le planning",
-                    "Précisez l'offre concernée pour organiser les entretiens sans conflit.",
-                    ["offre_id"],
+                    "Offre à préciser pour le planning",
+                    (
+                        "Indiquez l'offre sur laquelle vous souhaitez organiser les entretiens "
+                        f"ou affecter un évaluateur opérationnel (offres actives : {offres_list})."
+                    ),
+                    [],
+                    open_panel=OpenPanelDirective(
+                        panel_id="planning_entretiens",
+                        params={},
+                        title="Planning & affectations",
+                    ),
                 )
             compiled_a7 = build_a7_scheduling_agent(
                 data_port=SqlModelSchedulingDataPort(session, auth_user),
@@ -2024,12 +2201,12 @@ def build_live_subgraph_dispatcher(
         if target == "A8":
             if offre_id is None:
                 return _missing_param_response(
-                    "Offre requise pour la synthèse",
+                    "Aucune offre sélectionnée pour la synthèse",
                     (
-                        "Sélectionnez une offre en évaluation ou décision "
-                        "pour analyser les divergences."
+                        "Aucune offre en cours d'évaluation n'est sélectionnée. Ouvrez l'espace "
+                        "« Synthèse & Décisions » pour choisir l'offre à analyser."
                     ),
-                    ["offre_id"],
+                    [],
                 )
             a8_res = run_a8_synthesis_workflow(
                 context=context,
@@ -2059,12 +2236,13 @@ def build_live_subgraph_dispatcher(
             resolved_ent_id = _resolve_active_entretien_id(session, auth_user, entretien_id)
             if resolved_ent_id is None:
                 return _missing_param_response(
-                    "Entretien assigné requis",
+                    "Aucun entretien assigné",
                     (
-                        "Sélectionnez un entretien dans « Mes entretiens » "
-                        "pour préparer vos questions ou votre brouillon."
+                        "Aucun entretien ne vous est actuellement assigné. Dès qu'un entretien "
+                        "sera planifié dans « Mes entretiens », je pourrai préparer vos questions "
+                        "ciblées et vous aider à structurer votre grille d'évaluation."
                     ),
-                    ["entretien_id"],
+                    [],
                 )
             if intention == "aide_grille":
                 draft_res = run_a9_evaluation_draft_workflow(

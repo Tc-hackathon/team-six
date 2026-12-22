@@ -434,6 +434,203 @@ def _detect_requested_panel(
     return None
 
 
+ROLE_DISPLAY_LABELS: dict[InternalRole, str] = {
+    "manager": "Manager",
+    "drh": "DRH",
+    "recruteur": "Recruteur",
+    "evaluateur_interne": "Évaluateur interne",
+    "evaluateur": "Évaluateur opérationnel",
+    "admin": "Administrateur",
+}
+
+
+def detect_cross_role_forbidden_intent(
+    message: str,
+    *,
+    role: InternalRole,
+) -> IntentClassification | None:
+    """Détecte de façon déterministe (en code, avant tout LLM) les demandes hors rôle.
+
+    Garantit qu'un rôle ne peut jamais être guidé vers un flux interdit (ex. un évaluateur
+    interne qui demande « je veux lancer une demande » ou « je cherche un technicien... »).
+    """
+    if role == "admin":
+        return None
+
+    norm = _normalize(message)
+
+    # 1. Création / formulation d'une demande de recrutement (réservé Manager / Admin)
+    explicit_demande_patterns = (
+        "lancer une demande",
+        "creer une demande",
+        "nouvelle demande",
+        "formuler une demande",
+        "soumettre une demande",
+        "deposer une demande",
+        "exprimer un besoin",
+        "besoin de recruter",
+        "je veux recruter",
+        "nous voulons recruter",
+        "recruter un ",
+        "recruter une ",
+        "besoin d'un profil",
+        "besoin d'un poste",
+        "ouvrir un poste",
+        "creation de poste",
+    )
+    hiring_need_patterns = (
+        "je cherche un ",
+        "je cherche une ",
+        "on cherche un ",
+        "on cherche une ",
+        "j'ai besoin d'un ",
+        "j'ai besoin d'une ",
+    )
+    non_hiring_search_terms = (
+        "candidat",
+        "cv",
+        "dossier",
+        "evaluateur",
+        "creneau",
+        "entretien",
+        "disponibilite",
+        "offre",
+        "document",
+    )
+    is_explicit_demande = any(p in norm for p in explicit_demande_patterns)
+    is_hiring_need_for_non_recruiter = (
+        role in ("evaluateur_interne", "evaluateur")
+        and any(p in norm for p in hiring_need_patterns)
+        and not any(t in norm for t in non_hiring_search_terms)
+    )
+    if role != "manager" and (is_explicit_demande or is_hiring_need_for_non_recruiter):
+        return IntentClassification(
+            intention="grill_me_demande",
+            confiance=0.95,
+            panel_id="demande_form",
+            raison=(
+                "La création ou la formulation d'une demande de recrutement est réservée "
+                "aux Managers (puis examinée par la DRH)."
+            ),
+        )
+
+    # 2. Validation / refus DRH d'une demande, stratégie ou clôture de décision finale
+    drh_decision_patterns = (
+        "valider la demande",
+        "refuser la demande",
+        "approuver la demande",
+        "valider la strategie",
+        "approuver la strategie",
+        "cloturer l'offre",
+        "arbitrer le desaccord",
+        "cloturer la campagne",
+    )
+    if role != "drh" and any(p in norm for p in drh_decision_patterns):
+        return IntentClassification(
+            intention="synthese_divergences",
+            confiance=0.95,
+            panel_id="demandes_list",
+            raison=(
+                "La validation des demandes, des stratégies de diffusion et l'arbitrage final "
+                "sont réservés à la DRH."
+            ),
+        )
+
+    # 3. Journal d'audit global (réservé DRH / Admin)
+    if role != "drh" and any(
+        p in norm for p in ("audit_timeline", "journal d'audit", "journal audit", "timeline audit")
+    ):
+        return IntentClassification(
+            intention="ouvrir_panneau",
+            confiance=0.95,
+            panel_id="audit_timeline",
+            raison=(
+                "La consultation du journal d'audit complet est réservée "
+                "à la DRH et à l'Administrateur."
+            ),
+        )
+
+    # 4. Administration des comptes utilisateurs (réservé DRH / Admin)
+    if role != "drh" and any(
+        p in norm
+        for p in (
+            "creer un compte",
+            "ajouter un utilisateur",
+            "desactiver un compte",
+            "gerer les utilisateurs",
+            "supprimer un compte",
+        )
+    ):
+        return IntentClassification(
+            intention="ouvrir_panneau",
+            confiance=0.95,
+            panel_id="audit_timeline",
+            raison=(
+                "L'administration des comptes utilisateurs est réservée "
+                "à la DRH et à l'Administrateur."
+            ),
+        )
+
+    # 5. Rédaction d'offre / Stratégie canaux / Présélection / Écarter un candidat (Recruteur)
+    recruiter_patterns = (
+        "rediger une offre",
+        "rediger l'offre",
+        "publier une offre",
+        "publier l'offre",
+        "strategie de canaux",
+        "strategie de diffusion",
+        "ecarter le candidat",
+        "ecarter ce candidat",
+        "lancer la preselection",
+        "preselectionner",
+    )
+    if role not in ("recruteur", "drh") and any(p in norm for p in recruiter_patterns):
+        return IntentClassification(
+            intention="action_candidature",
+            confiance=0.94,
+            panel_id="strategie_diffusion",
+            raison=(
+                "La rédaction d'offres, la stratégie de canaux et la présélection des "
+                "candidatures relèvent du rôle Recruteur."
+            ),
+        )
+
+    # 6. Organisation globale du planning d'entretiens / Affectation d'évaluateurs (Éval. interne)
+    internal_eval_patterns = (
+        "organise les entretiens",
+        "organiser les entretiens",
+        "planifier les entretiens",
+        "organiser le planning",
+        "affecter un evaluateur",
+        "affecter des evaluateurs",
+        "assigner un evaluateur",
+        "annuler l'entretien",
+    )
+    if role != "evaluateur_interne" and any(p in norm for p in internal_eval_patterns):
+        return IntentClassification(
+            intention="organiser_entretiens",
+            confiance=0.95,
+            panel_id="planning_entretiens",
+            raison=(
+                "L'organisation du planning d'entretiens et l'affectation des évaluateurs "
+                "sont réservées à l'Évaluateur interne."
+            ),
+        )
+
+    # 7. Remplir / soumettre une grille d'évaluation opérationnelle (Évaluateur)
+    if role not in ("evaluateur", "evaluateur_interne") and any(
+        p in norm for p in ("remplir la grille", "soumettre ma grille", "grille d'evaluation")
+    ):
+        return IntentClassification(
+            intention="aide_grille",
+            confiance=0.93,
+            panel_id="evaluation_grille",
+            raison="La saisie des grilles d'évaluation d'entretien est réservée aux Évaluateurs.",
+        )
+
+    return None
+
+
 def classify_intent_deterministic(
     message: str,
     *,
@@ -451,7 +648,11 @@ def classify_intent_deterministic(
     norm = _normalize(message)
     panel = _detect_requested_panel(norm, role=role, offre_id=offre_id, entretien_id=entretien_id)
 
-    # 1. Tentatives explicites d'actions hors-rôle (soumises à d2 pour refus expliqué)
+    # 1. Tentatives explicites d'actions hors-rôle (détectées en code avant tout LLM)
+    forbidden_hit = detect_cross_role_forbidden_intent(message, role=role)
+    if forbidden_hit is not None:
+        return forbidden_hit
+
     if any(k in norm for k in ("ecarter le candidat", "passer en entretien", "transition")):
         return IntentClassification(
             intention="action_candidature",
@@ -832,10 +1033,25 @@ def build_a0_router_graph(
         }
 
     def node_cls(state: EtatRouteur, config: RunnableConfig) -> EtatRouteur:
-        """Nœud `cls` (LLM `fast` ou fallback déterministe) : classe `{intention, confiance}`."""
+        """Nœud `cls` (pré-contrôle RBAC + LLM `fast` ou fallback) : classe l'intention."""
         started = time.perf_counter()
         user_ctx = extract_user_context(config)
         role = user_ctx.role
+
+        # Pré-contrôle RBAC déterministe : une demande hors rôle est bloquée en code
+        # avant même d'appeler le LLM (zéro contournement possible par le prompt).
+        forbidden_hit = detect_cross_role_forbidden_intent(state["message"], role=role)
+        if forbidden_hit is not None:
+            latency_ms = int((time.perf_counter() - started) * 1000)
+            return {
+                "intention": forbidden_hit.intention,
+                "confiance": forbidden_hit.confiance,
+                "requested_panel_id": forbidden_hit.panel_id,
+                "clarification_choices": [],
+                "classification_reason": forbidden_hit.raison,
+                "latency_ms": latency_ms,
+            }
+
         active_llm = _resolve_llm()
 
         if active_llm is not None:
@@ -878,16 +1094,18 @@ def build_a0_router_graph(
         """Nœud `d2` (code — garde-fou sécurité) : revérifie `intention ∈ INTENTIONS[role]`."""
         user_ctx = extract_user_context(config)
         role = user_ctx.role
+        role_label = ROLE_DISPLAY_LABELS[role]
         intention = state.get("intention")
         requested_panel = state.get("requested_panel_id")
+        cls_reason = state.get("classification_reason")
 
         if intention is None or intention not in INTENTIONS[role]:
             return {
                 "autorisee": False,
                 "target_assistant": "A0",
                 "refusal_reason": (
-                    f"L'action demandée ('{intention or 'inconnue'}') n'est pas autorisée "
-                    f"pour votre rôle ({role})."
+                    cls_reason
+                    or f"Cette action n'est pas autorisée pour votre rôle ({role_label})."
                 ),
             }
 
@@ -897,8 +1115,8 @@ def build_a0_router_graph(
                 "autorisee": False,
                 "target_assistant": "A0",
                 "refusal_reason": (
-                    f"L'assistant {spec.target_assistant} n'est pas accessible "
-                    f"pour votre rôle ({role})."
+                    cls_reason
+                    or f"Cette fonctionnalité n'est pas accessible pour votre rôle ({role_label})."
                 ),
             }
 
@@ -907,7 +1125,7 @@ def build_a0_router_graph(
                 "autorisee": False,
                 "target_assistant": "A0",
                 "refusal_reason": (
-                    f"Le panneau '{requested_panel}' n'est pas autorisé pour votre rôle ({role})."
+                    cls_reason or f"Cet espace n'est pas accessible pour votre rôle ({role_label})."
                 ),
             }
 
@@ -951,25 +1169,27 @@ def build_a0_router_graph(
         }
 
     def node_refus(state: EtatRouteur, config: RunnableConfig) -> EtatRouteur:
-        """Nœud `refus` : arrêt sécurisé expliquant ce que le rôle connecté peut faire."""
+        """Nœud `refus` : arrêt sécurisé et courtois expliquant le périmètre du rôle."""
         user_ctx = extract_user_context(config)
+        role_label = ROLE_DISPLAY_LABELS[user_ctx.role]
         hint = ROLE_CAPABILITIES_HINT[user_ctx.role]
         reason = state.get("refusal_reason") or (
-            f"Cette demande n'est pas autorisée pour votre rôle ({user_ctx.role})."
+            f"Cette action n'est pas autorisée pour votre rôle ({role_label})."
         )
+        full_message = f"{reason} {hint}"
         alert = StatusAlertCardBlock(
             props=StatusAlertCardProps(
                 code="FORBIDDEN",
                 severity="error",
-                title="Action non autorisée pour votre rôle",
-                reason=f"{reason} {hint}",
+                title=f"Action non autorisée · {role_label}",
+                reason=reason,
                 recommended_actions=[hint],
             )
         )
         return {
             "target_assistant": "A0",
             "reply_status": "FORBIDDEN",
-            "reply_message": f"{reason} {hint}",
+            "reply_message": full_message,
             "open_panel": None,
             "ui_blocks": [alert.model_dump(mode="json")],
         }

@@ -35,7 +35,6 @@ import { A8SynthesisCard } from './cards/A8SynthesisCard';
 import { openPanelFromDirective } from './panelBridge';
 import { JsonUiRenderer } from './renderer/JsonUiRenderer';
 import {
-  ASSISTANT_LABELS,
   type ActionApprovalResponse,
   type AssistantCode,
   type AssistantStatus,
@@ -471,92 +470,111 @@ export function ChatWorkspace({
             </section>
           ) : (
             <div className="chat-messages" role="log" aria-live="polite">
-              {activeThread.messages.map((message) => (
-                <article key={message.id} className={`chat-message chat-message--${message.role}`}>
-                  <div className="chat-message__meta">
-                    <span className="chat-message__author">
-                      {message.role === 'user' ? user.prenom : 'Assistant Doxa'}
-                    </span>
-                    {message.assistant ? (
-                      <span className="ai-chip">
-                        {message.assistant} · {ASSISTANT_LABELS[message.assistant]}
+              {activeThread.messages.map((message) => {
+                const visibleUiBlocks = (message.uiBlocks ?? []).filter((block) => {
+                  if (typeof block !== 'object' || block === null || !('type' in block)) {
+                    return true;
+                  }
+                  return (block as { type?: unknown }).type !== 'run_log_drawer';
+                });
+
+                const alertBlockWithSameText = visibleUiBlocks.some((block) => {
+                  if (typeof block !== 'object' || block === null) return false;
+                  const candidate = block as { type?: unknown; props?: { reason?: unknown } };
+                  return (
+                    candidate.type === 'status_alert_card' &&
+                    typeof candidate.props?.reason === 'string' &&
+                    candidate.props.reason.trim() === message.content.trim()
+                  );
+                });
+
+                return (
+                  <article
+                    key={message.id}
+                    className={`chat-message chat-message--${message.role}`}
+                  >
+                    <div className="chat-message__meta">
+                      <span className="chat-message__author">
+                        {message.role === 'user' ? user.prenom : 'Assistant Doxa'}
                       </span>
-                    ) : null}
-                    {message.status === 'AWAITING_APPROVAL' ? (
-                      <StatusBadge
-                        status="EN_ATTENTE"
-                        label="Confirmation requise"
-                        tone="warning"
-                      />
-                    ) : null}
-                    <time>{message.createdAtLabel}</time>
-                  </div>
-
-                  {message.content ? (
-                    <p className="chat-message__content">{message.content}</p>
-                  ) : null}
-
-                  {message.assistant === 'A1' && message.openPanel?.panel_id === 'demande_form' ? (
-                    <div className="ai-blocks-stack">
-                      <A1GrillMeCard directive={message.openPanel} userRole={user.role} />
+                      {message.status === 'AWAITING_APPROVAL' ? (
+                        <StatusBadge
+                          status="EN_ATTENTE"
+                          label="Confirmation requise"
+                          tone="warning"
+                        />
+                      ) : null}
+                      <time>{message.createdAtLabel}</time>
                     </div>
-                  ) : null}
 
-                  {message.assistant === 'A8' ? (
-                    <div className="ai-blocks-stack">
-                      <A8SynthesisCard
-                        content={message.content}
-                        directive={message.openPanel}
+                    {message.content && !alertBlockWithSameText ? (
+                      <p className="chat-message__content">{message.content}</p>
+                    ) : null}
+
+                    {message.assistant === 'A1' &&
+                    message.openPanel?.panel_id === 'demande_form' ? (
+                      <div className="ai-blocks-stack">
+                        <A1GrillMeCard directive={message.openPanel} userRole={user.role} />
+                      </div>
+                    ) : null}
+
+                    {message.assistant === 'A8' ? (
+                      <div className="ai-blocks-stack">
+                        <A8SynthesisCard
+                          content={message.content}
+                          directive={message.openPanel}
+                          userRole={user.role}
+                        />
+                      </div>
+                    ) : null}
+
+                    {visibleUiBlocks.length > 0 ? (
+                      <JsonUiRenderer
+                        blocks={visibleUiBlocks}
                         userRole={user.role}
-                      />
-                    </div>
-                  ) : null}
-
-                  {message.uiBlocks && message.uiBlocks.length > 0 ? (
-                    <JsonUiRenderer
-                      blocks={message.uiBlocks}
-                      userRole={user.role}
-                      onSelectPrompt={(prompt) => {
-                        submitMessage(prompt);
-                      }}
-                      onActionResolved={(response) => {
-                        handleActionResolved(activeThread.id, response);
-                      }}
-                    />
-                  ) : null}
-
-                  {message.openPanel &&
-                  !(
-                    (message.assistant === 'A1' && message.openPanel.panel_id === 'demande_form') ||
-                    message.assistant === 'A8'
-                  ) ? (
-                    <div className="chat-message__actions">
-                      <button
-                        type="button"
-                        className="chat-action-card"
-                        onClick={() => {
-                          if (message.openPanel) {
-                            openPanelFromDirective(message.openPanel, user.role);
-                          }
+                        onSelectPrompt={(prompt) => {
+                          submitMessage(prompt);
                         }}
-                      >
-                        <PanelRightIcon size={15} />
-                        <span>
-                          Ouvrir « {message.openPanel.title ?? message.openPanel.panel_id} »
-                        </span>
-                        <ArrowRightIcon size={13} />
-                      </button>
-                    </div>
-                  ) : null}
+                        onActionResolved={(response) => {
+                          handleActionResolved(activeThread.id, response);
+                        }}
+                      />
+                    ) : null}
 
-                  {message.role === 'assistant' && message.conversationId ? (
-                    <MessageFeedbackControls
-                      conversationId={message.conversationId}
-                      runId={message.runId}
-                    />
-                  ) : null}
-                </article>
-              ))}
+                    {message.openPanel &&
+                    !(
+                      (message.assistant === 'A1' &&
+                        message.openPanel.panel_id === 'demande_form') ||
+                      message.assistant === 'A8'
+                    ) ? (
+                      <div className="chat-message__actions">
+                        <button
+                          type="button"
+                          className="chat-action-card"
+                          onClick={() => {
+                            if (message.openPanel) {
+                              openPanelFromDirective(message.openPanel, user.role);
+                            }
+                          }}
+                        >
+                          <PanelRightIcon size={15} />
+                          <span>
+                            Ouvrir « {message.openPanel.title ?? message.openPanel.panel_id} »
+                          </span>
+                          <ArrowRightIcon size={13} />
+                        </button>
+                      </div>
+                    ) : null}
+
+                    {message.role === 'assistant' && message.conversationId ? (
+                      <MessageFeedbackControls
+                        conversationId={message.conversationId}
+                        runId={message.runId}
+                      />
+                    ) : null}
+                  </article>
+                );
+              })}
 
               {chatMutation.isPending ? (
                 <div className="ai-thinking" role="status" aria-live="polite">

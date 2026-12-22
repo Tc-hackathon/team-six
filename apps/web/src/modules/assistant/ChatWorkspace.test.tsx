@@ -140,6 +140,8 @@ describe('ChatWorkspace (FE-08)', () => {
     expect(
       await screen.findByText(/1 candidat correspond aux critères Power BI banque/i),
     ).toBeInTheDocument();
+    // La trace technique d'exécution ne doit jamais être exposée dans le fil de chat
+    expect(screen.queryByRole('button', { name: /Étapes exécutées/i })).not.toBeInTheDocument();
 
     expect(capturedRequests[0]?.url).toBe('/api/assistant/chat');
     expect(capturedRequests[0]?.body).toMatchObject({

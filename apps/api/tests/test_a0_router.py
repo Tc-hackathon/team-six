@@ -517,3 +517,55 @@ def test_http_chat_blocks_candidat_403_and_logs_a0_routing_in_postgres(
     assert eval_body["status"] == "FORBIDDEN"
     assert eval_body["open_panel"] is None
     assert any(b["type"] == "status_alert_card" for b in eval_body["ui_blocks"])
+
+
+@pytest.mark.parametrize(
+    ("role", "message"),
+    [
+        ("evaluateur_interne", "je veux lancer une demande"),
+        (
+            "evaluateur_interne",
+            "je cherche un technicien en informatique pour la conception de gestion event logiciel",
+        ),
+        ("evaluateur_interne", "Je veux publier une offre et lancer la présélection"),
+        ("evaluateur_interne", "Ouvre le journal d'audit complet"),
+        ("evaluateur", "je veux créer une demande de recrutement"),
+        ("evaluateur", "Je veux affecter un évaluateur opérationnel à un entretien"),
+        ("recruteur", "je veux lancer une demande de recrutement pour un développeur"),
+        ("recruteur", "Je veux organiser les entretiens et affecter des évaluateurs"),
+        ("recruteur", "Valider la demande de recrutement"),
+        ("manager", "Je veux organiser le planning des entretiens"),
+        ("manager", "Je veux écarter ce candidat"),
+        ("manager", "Créer un compte utilisateur"),
+        ("drh", "Je veux créer une nouvelle demande de recrutement"),
+        ("drh", "Je veux organiser les entretiens et affecter un évaluateur"),
+    ],
+)
+def test_cross_role_forbidden_requests_are_blocked_before_llm(
+    role: InternalRole,
+    message: str,
+) -> None:
+    dispatched = False
+
+    def _dispatcher(state: EtatRouteur, config: RunnableConfig) -> dict[str, Any]:
+        nonlocal dispatched
+        dispatched = True
+        return {"reply_status": "OK", "reply_message": "ne doit jamais tourner"}
+
+    # Même si un LLM renvoyait une intention autorisée, le pré-contrôle RBAC en code bloque avant.
+    permissive_llm = _FakeClassifierLLM(
+        IntentClassification(intention="ouvrir_panneau", confiance=0.99, panel_id=None)
+    )
+    res = run_a0_router(
+        context=_ctx(role),
+        message=message,
+        llm=permissive_llm,
+        subgraph_dispatcher=_dispatcher,
+    )
+    assert res.status == "FORBIDDEN"
+    assert res.open_panel is None
+    assert dispatched is False
+    assert "A0" not in res.message
+    assert "offre_id" not in res.message
+    alert = StatusAlertCardBlock.model_validate(res.ui_blocks[0])
+    assert alert.props.code == "FORBIDDEN"
