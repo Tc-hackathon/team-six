@@ -2522,29 +2522,64 @@ def build_live_subgraph_dispatcher(
             }
 
         if target == "A3":
-            if offre_id is None:
+            resolved_a3_offre_id = offre_id
+            if resolved_a3_offre_id is None:
+                try:
+                    latest_offres = list_offres(session, auth_user, limit=1, offset=0)
+                    if latest_offres.items:
+                        resolved_a3_offre_id = latest_offres.items[0].id
+                except Exception:
+                    resolved_a3_offre_id = None
+            if resolved_a3_offre_id is None:
                 return _missing_param_response(
-                    "Aucune offre sélectionnée",
+                    "Aucune offre créée pour la stratégie de canaux",
                     (
-                        "Aucune offre active n'est actuellement sélectionnée. Ouvrez l'espace "
-                        "« Mes offres » pour choisir l'offre sur laquelle préparer la stratégie "
-                        "de diffusion."
+                        "Aucune offre d'emploi n'est encore enregistrée. Commencez par créer "
+                        "le brouillon d'offre depuis une demande validée dans « Mes offres », "
+                        "puis je recommanderai les canaux de recrutement les plus adaptés "
+                        "(diffusion interne, plateformes d'emploi, réseaux professionnels ou "
+                        "cabinet spécialisé)."
                     ),
                     [],
+                    open_panel=OpenPanelDirective(
+                        panel_id="offre_detail",
+                        params={},
+                        title="Mes offres · Préparer une offre",
+                    ),
                 )
             a3_res = run_a3_channels_agent(
                 context=context,
-                offre_id=offre_id,
+                offre_id=resolved_a3_offre_id,
                 research_port=SqlModelChannelsResearchPort(session, auth_user),
                 session=session,
                 run_id=run_id,
             )
+            open_panel_dump = (
+                a3_res.open_panel.model_dump(mode="json") if a3_res.open_panel else None
+            )
+            # Pré-remplit les canaux recommandés directement dans le tiroir stratégie inline
+            if open_panel_dump and a3_res.ui_blocks:
+                first_block = a3_res.ui_blocks[0]
+                if (
+                    isinstance(first_block, dict)
+                    and first_block.get("type") == "channel_strategy_card"
+                ):
+                    props = first_block.get("props") or {}
+                    recs = props.get("recommended_channels") or []
+                    top_codes = [
+                        str(r["channel_code"])
+                        for r in recs[:3]
+                        if isinstance(r, dict) and r.get("channel_code")
+                    ]
+                    if top_codes:
+                        params_dict = dict(open_panel_dump.get("params") or {})
+                        params_dict["prefill_canaux"] = top_codes
+                        params_dict["prefill_justification"] = a3_res.message[:400]
+                        open_panel_dump["params"] = params_dict
             return {
                 "reply_status": a3_res.status,
                 "reply_message": a3_res.message,
-                "open_panel": (
-                    a3_res.open_panel.model_dump(mode="json") if a3_res.open_panel else None
-                ),
+                "open_panel": open_panel_dump,
                 "ui_blocks": _strip_run_log_blocks(a3_res.ui_blocks),
             }
 

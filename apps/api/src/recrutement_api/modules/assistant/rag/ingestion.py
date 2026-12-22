@@ -308,12 +308,25 @@ def _resolve_document_pages(
         if document.raw_bytes is not None:
             return extract_pdf_pages(document.raw_bytes)
         file_path = Path(document.chemin_stockage)
+        storage_root = (
+            base_storage_dir
+            if base_storage_dir is not None
+            else get_settings().document_storage_path
+        )
         if not file_path.is_absolute():
-            storage_root = (
-                base_storage_dir
-                if base_storage_dir is not None
-                else get_settings().document_storage_path
-            )
+            # Support transparent RustFS S3 + repli disque local
+            try:
+                from recrutement_api.modules.documents.storage import read_document_bytes
+
+                raw_from_storage = read_document_bytes(storage_root, document.chemin_stockage)
+                if raw_from_storage is not None:
+                    return extract_pdf_pages(raw_from_storage)
+            except Exception:
+                logger.debug(
+                    "Lecture RustFS/storage échouée pour %s, repli chemin local",
+                    document.chemin_stockage,
+                    exc_info=True,
+                )
             file_path = storage_root / file_path
         return extract_pdf_pages(file_path)
 

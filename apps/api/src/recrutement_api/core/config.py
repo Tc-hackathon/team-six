@@ -34,8 +34,15 @@ class Settings(BaseSettings):
     cookie_secure: bool = True
     rate_limit_enabled: bool = True
 
-    # Stockage sécurisé des documents (BE-07 & pipeline RAG AI-02, toujours hors dossier public)
+    # Stockage sécurisé des documents (BE-07 & pipeline RAG AI-02, local ou RustFS S3)
     document_storage_dir: str = ""
+    object_storage_backend: Literal["local", "rustfs"] = "local"
+    rustfs_endpoint_url: str = "http://rustfs:9000"
+    rustfs_access_key: str = "rustfsadmin"
+    rustfs_secret_key: str = ""
+    rustfs_bucket: str = "doxa-documents"
+    rustfs_region: str = "us-east-1"
+    rustfs_timeout_seconds: float = Field(default=15.0, gt=0, le=60)
 
     # Notifications Email SMTP / Mailpit (BE-09, canal candidat = email seul)
     smtp_host: str = "127.0.0.1"
@@ -120,6 +127,20 @@ class Settings(BaseSettings):
         ):
             if "\r" in value or "\n" in value:
                 raise ValueError(f"{field_name} ne doit pas contenir de saut de ligne.")
+
+        if (
+            self.is_production
+            and self.object_storage_backend == "rustfs"
+            and (
+                not self.rustfs_secret_key
+                or len(self.rustfs_secret_key) < 16
+                or self.rustfs_secret_key == "rustfsadmin"  # noqa: S105
+            )
+        ):
+            raise ValueError(
+                "RUSTFS_SECRET_KEY robuste (>= 16 caractères, différent de 'rustfsadmin') "
+                "obligatoire en production."
+            )
 
         if not self.jwt_secret:
             if self.is_production:

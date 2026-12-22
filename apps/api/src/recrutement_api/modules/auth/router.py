@@ -17,6 +17,7 @@ from recrutement_api.modules.auth.schemas import (
     AdminUserListRead,
     AdminUserUpdate,
     AuthenticatedUser,
+    CandidateRegisterRequest,
     ChangePasswordRequest,
     ForgotPasswordRequest,
     LoginRequest,
@@ -64,6 +65,41 @@ def _raise_http(exc: service.AuthError) -> HTTPException:
     return HTTPException(
         status_code=exc.status_code,
         detail={"error": exc.message, "code": exc.code},
+    )
+
+
+@router.post(
+    "/register-candidat",
+    response_model=TokenResponse,
+    status_code=status.HTTP_201_CREATED,
+    dependencies=[
+        Depends(rate_limit("auth_register_candidat", max_requests=10, window_seconds=60))
+    ],
+    summary="Auto-inscription publique d'un compte Candidat (rôle CANDIDAT uniquement)",
+)
+def register_candidat(
+    payload: CandidateRegisterRequest,
+    response: Response,
+    session: SessionDep,
+    settings: SettingsDep,
+) -> TokenResponse:
+    try:
+        user = service.register_candidate_user(
+            session,
+            email=payload.email,
+            nom=payload.nom,
+            prenom=payload.prenom,
+            password=payload.password,
+        )
+    except service.AuthError as exc:
+        raise _raise_http(exc) from exc
+
+    access_token, raw_refresh, expires_in = service.issue_session_tokens(session, user, settings)
+    _set_refresh_cookie(response, raw_refresh, settings)
+    return TokenResponse(
+        access_token=access_token,
+        expires_in=expires_in,
+        user=service.to_user_read(user),
     )
 
 

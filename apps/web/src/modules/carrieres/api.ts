@@ -51,6 +51,7 @@ export async function submitPublicApplication(
     telephone?: string;
     cv: File;
     lettre?: File | null;
+    photo?: File | null;
   },
 ): Promise<ApplicationCreated> {
   const form = new FormData();
@@ -60,6 +61,7 @@ export async function submitPublicApplication(
   if (payload.telephone?.trim()) form.append('telephone', payload.telephone.trim());
   form.append('cv', payload.cv);
   if (payload.lettre) form.append('lettre', payload.lettre);
+  if (payload.photo) form.append('photo', payload.photo);
 
   const response = await fetch(`/api/public/offres/${String(offreId)}/postuler`, {
     method: 'POST',

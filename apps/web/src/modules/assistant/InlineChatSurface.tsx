@@ -13,7 +13,11 @@ import {
 import { DocumentViewerDrawer, parseDocumentViewerPayload } from '@/modules/documents';
 import { InternalEvaluatorPlanningPanel, OperationalInterviewsPanel } from '@/modules/entretiens';
 import { EvaluationGridDrawer } from '@/modules/evaluations';
-import { DrhStrategyReviewPanel, RecruiterOffersPanel } from '@/modules/offres';
+import {
+  type CanalDiffusion,
+  DrhStrategyReviewPanel,
+  RecruiterOffersPanel,
+} from '@/modules/offres';
 import { SparklesIcon } from '@/shared/ui/Icons';
 
 import { GrillMeChatStudio } from './GrillMeChatStudio';
@@ -158,7 +162,30 @@ export function InlineChatSurface({
       if (userRole === 'drh') {
         widget = <DrhStrategyReviewPanel initialOffreId={offreId} />;
       } else if (userRole === 'recruteur' || userRole === 'admin') {
-        widget = <RecruiterOffersPanel initialOffreId={offreId} />;
+        const validCanaux = new Set<CanalDiffusion>([
+          'DIFFUSION_INTERNE',
+          'PLATEFORME_EMPLOI',
+          'RESEAUX_PROFESSIONNELS',
+          'CABINET_SPECIALISE',
+        ]);
+        const prefillCanaux = readStringArray(params, 'prefill_canaux').filter(
+          (item): item is CanalDiffusion => validCanaux.has(item as CanalDiffusion),
+        );
+        const prefillJustification =
+          typeof params.prefill_justification === 'string' &&
+          params.prefill_justification.trim().length > 0
+            ? params.prefill_justification.trim()
+            : undefined;
+        const prefillStrategy =
+          prefillCanaux.length > 0 || prefillJustification
+            ? {
+                canaux: prefillCanaux.length > 0 ? prefillCanaux : undefined,
+                justification: prefillJustification,
+              }
+            : null;
+        widget = (
+          <RecruiterOffersPanel initialOffreId={offreId} prefillStrategy={prefillStrategy} />
+        );
       }
       break;
 

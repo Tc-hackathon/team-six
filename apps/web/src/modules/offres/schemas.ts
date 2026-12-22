@@ -79,6 +79,7 @@ export const offreSummaryReadSchema = z.object({
   lieu_courant: z.string(),
   canaux_courants: z.array(canalDiffusionSchema),
   strategie_statut: strategieStatusSchema.nullable(),
+  public_apply_url: z.string().optional(),
   created_at: z.string(),
 });
 export type OffreSummaryRead = z.infer<typeof offreSummaryReadSchema>;
@@ -101,6 +102,7 @@ export const offreDetailReadSchema = z.object({
   statut: offreStatusSchema,
   statut_libelle: z.string(),
   version_courante: z.number().int(),
+  public_apply_url: z.string().optional(),
   created_at: z.string(),
   current_version: offreVersionReadSchema,
   versions: z.array(offreVersionReadSchema),

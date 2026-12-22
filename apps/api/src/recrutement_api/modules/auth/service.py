@@ -235,6 +235,40 @@ def _ensure_utc(dt: datetime) -> datetime:
     return dt.astimezone(UTC)
 
 
+def register_candidate_user(
+    session: Session,
+    *,
+    email: str,
+    nom: str,
+    prenom: str,
+    password: str,
+) -> User:
+    """Crée un compte autonome avec rôle strictement figé à `UserRole.CANDIDAT`."""
+    normalized = normalize_email(email)
+    existing = session.exec(select(User).where(User.email == normalized)).first()
+    if existing is not None:
+        raise AuthError(
+            "Un compte existe déjà avec cette adresse email. "
+            "Connectez-vous ou utilisez « Mot de passe oublié ».",
+            code="EMAIL_ALREADY_EXISTS",
+            status_code=409,
+        )
+
+    user = User(
+        email=normalized,
+        password_hash=hash_password(password),
+        nom=nom.strip(),
+        prenom=prenom.strip(),
+        role=UserRole.CANDIDAT.value,
+        department_id=None,
+        actif=True,
+    )
+    session.add(user)
+    session.commit()
+    session.refresh(user)
+    return user
+
+
 def authenticate_user(session: Session, email: str, password: str) -> User:
     normalized = normalize_email(email)
     user = session.exec(select(User).where(User.email == normalized)).first()

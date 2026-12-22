@@ -26,6 +26,7 @@ from sqlmodel import Session
 
 from recrutement_api.core.config import Settings, get_settings
 from recrutement_api.core.db import SessionDep, get_engine
+from recrutement_api.core.rate_limit import rate_limit
 from recrutement_api.modules.auth import AuthenticatedUser, CurrentUserDep, UserRole, require_roles
 from recrutement_api.modules.documents import service
 from recrutement_api.modules.documents.errors import DocumentError, DocumentTooLargeError
@@ -35,7 +36,10 @@ from recrutement_api.modules.documents.ports import (
     get_evaluator_assignment_port,
 )
 from recrutement_api.modules.documents.schemas import DocumentListRead, DocumentRead
-from recrutement_api.modules.documents.storage import build_content_disposition, iter_file_chunks
+from recrutement_api.modules.documents.storage import (
+    build_content_disposition,
+    iter_document_chunks,
+)
 
 logger = logging.getLogger(__name__)
 router = APIRouter(tags=["documents"])
@@ -105,6 +109,7 @@ async def _read_bounded_upload(upload: UploadFile) -> bytes:
     "/candidatures/{candidature_id}/documents",
     response_model=DocumentRead,
     status_code=status.HTTP_201_CREATED,
+    dependencies=[Depends(rate_limit("document_upload", max_requests=30, window_seconds=60))],
     summary="Téléverse une pièce (MIME réel, <= 10 Mo, stockage UUID privé + auto-RAG PDF)",
 )
 async def upload_candidature_document(
@@ -232,9 +237,13 @@ def download_document(
         "Content-Length": str(payload.taille_octets),
         "Cache-Control": "no-store, private",
         "Pragma": "no-cache",
+        "X-Content-Type-Options": "nosniff",
+        "Content-Security-Policy": "default-src 'none'; sandbox",
+        "X-Frame-Options": "DENY",
+        "Referrer-Policy": "no-referrer",
     }
     return StreamingResponse(
-        iter_file_chunks(payload.file_path),
+        iter_document_chunks(payload.storage_root, payload.storage_key),
         media_type=payload.mime.value,
         headers=headers,
     )
