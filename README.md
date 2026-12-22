@@ -46,11 +46,7 @@ Chaque module contient `router.py` (HTTP), `service.py` (règles métier), `mode
 ### Accès démo
 
 - Application : https://doxa-recrutement-web.fly.dev/login
-- Email : `jury@doxa.dz`
-- Mot de passe : `Demo-c471a403-Doxa1!`
-- Rôle : recruteur, sans accès à l'administration
-
-Compte public, réservé à la démonstration : ne saisissez aucune donnée réelle de candidat.
+- Identifiants : [credentials.md](credentials.md)
 
 ### Production
 
