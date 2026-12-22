@@ -642,7 +642,7 @@ def get_my_evaluation(
     current_user: AuthenticatedUser,
     entretien_id: int,
 ) -> EvaluationRead:
-    """Retourne la grille (brouillon ou soumise) de l'évaluateur connecté pour un entretien."""
+    """Retourne la grille (brouillon, modèle prêt à remplir ou soumise) de l'évaluateur connecté."""
     ctx = get_entretien_evaluation_context(session, entretien_id, current_user.id)
     if ctx is None:
         raise EvaluationNotFoundError(
@@ -661,12 +661,71 @@ def get_my_evaluation(
             Evaluation.evaluator_id == current_user.id,
         )
     ).first()
-    if evaluation is None:
-        raise EvaluationNotFoundError(
-            f"Aucune grille enregistrée pour l'entretien {entretien_id}.",
-            code="EVALUATION_NOT_FOUND",
+    if evaluation is not None:
+        return _hydrate_evaluations(session, [evaluation])[0]
+
+    # Aucune saisie préalable : vérifie l'accès actif et renvoie la grille unique du poste
+    # prête à remplir (avec tous les critères, catégories et poids définis par le Manager).
+    if ctx.assignment_status == EvaluationAssignmentStatus.REVOQUEE:
+        raise EvaluationForbiddenError(
+            "Accès interdit : votre affectation sur cet entretien a été révoquée.",
+            code="ASSIGNMENT_REVOKED",
         )
-    return _hydrate_evaluations(session, [evaluation])[0]
+    if ctx.entretien_statut == StatutEntretien.ANNULE:
+        raise EvaluationConflictError(
+            "Impossible d'ouvrir une grille pour un entretien annulé.",
+            code="INTERVIEW_CANCELLED",
+        )
+    if ctx.offre_id is not None:
+        offre_info = get_offre_notification_info(session, ctx.offre_id)
+        if offre_info is not None and offre_info.is_closed:
+            raise EvaluationForbiddenError(
+                "Accès interdit : la campagne de recrutement est clôturée.",
+                code="CAMPAIGN_CLOSED",
+            )
+
+    grille_version_id = _resolve_grille_version(session, ctx=ctx, existing=None)
+    required_ids, criteres_by_id = _resolve_required_criteres(
+        session,
+        ctx=ctx,
+        grille_version_id=grille_version_id,
+    )
+    version_numeros = get_fiche_version_numero_map(session, [grille_version_id])
+
+    initial_notes: list[EvaluationNoteRead] = []
+    for cid in required_ids:
+        crit_meta = criteres_by_id.get(cid)
+        initial_notes.append(
+            EvaluationNoteRead(
+                critere_id=cid,
+                critere_libelle=crit_meta.libelle if crit_meta else None,
+                categorie=crit_meta.categorie.value if crit_meta else None,
+                poids=crit_meta.poids if crit_meta else None,
+                rang=crit_meta.rang if crit_meta else None,
+                note=None,
+                observation="",
+            )
+        )
+    initial_notes.sort(key=lambda n: (n.rang if n.rang is not None else 9999, n.critere_id))
+    now = utcnow()
+    return EvaluationRead(
+        id=0,
+        entretien_id=entretien_id,
+        candidature_id=ctx.candidature_id,
+        offre_id=ctx.offre_id,
+        evaluator_id=current_user.id,
+        grille_version_id=grille_version_id,
+        grille_version_numero=version_numeros.get(grille_version_id),
+        statut=StatutEvaluation.BROUILLON,
+        appreciation_generale=None,
+        recommandation=None,
+        soumise_le=None,
+        created_at=now,
+        updated_at=now,
+        assigned_critere_ids=required_ids,
+        notes=initial_notes,
+        cv_access_revoked=False,
+    )
 
 
 def list_entretien_evaluations(

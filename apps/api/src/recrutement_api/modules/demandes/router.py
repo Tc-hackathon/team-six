@@ -16,6 +16,7 @@ from recrutement_api.modules.demandes.schemas import (
     DemandeSuiviListRead,
     ExaminerDemandeRequest,
     FicheVersionRead,
+    GrilleEvaluationUpdateRequest,
     NewVersionRequest,
     RepondrePrecisionsRequest,
 )
@@ -190,5 +191,22 @@ def create_new_version(
         return service.create_new_version_post_validation(
             session, current_user, demande_id, payload
         )
+    except DemandeError as exc:
+        raise _raise_http(exc) from exc
+
+
+@router.put(
+    "/{demande_id}/grille-evaluation",
+    response_model=DemandeDetailRead,
+    summary="Définit la grille d'évaluation unique du poste (propagée aux évaluateurs)",
+)
+def update_grille_evaluation(
+    demande_id: int,
+    payload: GrilleEvaluationUpdateRequest,
+    session: SessionDep,
+    current_user: CurrentUserDep,
+) -> DemandeDetailRead:
+    try:
+        return service.update_demande_grille_evaluation(session, current_user, demande_id, payload)
     except DemandeError as exc:
         raise _raise_http(exc) from exc

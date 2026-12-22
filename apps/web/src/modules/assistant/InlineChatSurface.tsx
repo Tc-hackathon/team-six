@@ -8,6 +8,7 @@ import {
   DrhReviewPanel,
   ManagerDecisionsPanel,
   ManagerDemandesPanel,
+  ManagerEvaluationGridBuilder,
   SuiviDemandesPanel,
 } from '@/modules/demandes';
 import { DocumentViewerDrawer, parseDocumentViewerPayload } from '@/modules/documents';
@@ -212,7 +213,13 @@ export function InlineChatSurface({
       break;
 
     case 'evaluation_grille':
-      if (userRole === 'evaluateur' || userRole === 'evaluateur_interne' || userRole === 'admin') {
+      if (userRole === 'manager') {
+        widget = <ManagerEvaluationGridBuilder initialDemandeId={demandeId} />;
+      } else if (
+        userRole === 'evaluateur' ||
+        userRole === 'evaluateur_interne' ||
+        userRole === 'admin'
+      ) {
         widget = <EvaluationGridDrawer entretienId={entretienId} candidatureId={candidatureId} />;
       }
       break;

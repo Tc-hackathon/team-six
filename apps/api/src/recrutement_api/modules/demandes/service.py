@@ -41,6 +41,7 @@ from recrutement_api.modules.demandes.schemas import (
     ExaminerDemandeRequest,
     FicheVersionInput,
     FicheVersionRead,
+    GrilleEvaluationUpdateRequest,
     LangueExigee,
     LieuRepartition,
     NewVersionRequest,
@@ -864,6 +865,129 @@ def create_new_version_post_validation(
             metadata={
                 "ancienne_version": previous_version.numero,
                 "nouvelle_version": next_numero,
+            },
+        )
+        session.commit()
+    except Exception:
+        session.rollback()
+        raise
+
+    return _to_detail_read(session, demande)
+
+
+def update_demande_grille_evaluation(
+    session: Session,
+    user: AuthenticatedUser,
+    demande_id: int,
+    payload: GrilleEvaluationUpdateRequest,
+) -> DemandeDetailRead:
+    """Crée ou met à jour la grille d'évaluation unique d'un poste et la propage aux évaluateurs.
+
+    Conserve intactes toutes les informations de la fiche de poste (missions, lieux, budget…),
+    crée une version immuable portant les nouveaux critères pondérés et synchronise les offres
+    et affectations d'entretiens actives afin que chaque candidat du poste soit évalué sur
+    exactement la même grille.
+    """
+    if user.role not in {UserRole.MANAGER, UserRole.DRH, UserRole.ADMIN}:
+        raise DemandeForbiddenError(
+            "Seuls le Manager du poste, la DRH ou l'Administrateur peuvent définir la grille.",
+            code="FORBIDDEN",
+        )
+
+    has_indispensable = any(
+        crit.categorie == CritereCategorie.INDISPENSABLE for crit in payload.criteres
+    )
+    if not has_indispensable:
+        raise DemandeValidationError(
+            "Au moins un critère INDISPENSABLE est obligatoire (RG-01).",
+            code="RG_01_INDISPENSABLE_REQUIRED",
+            field="criteres",
+        )
+    weighted_criteres = compute_rank_weights(payload.criteres)
+
+    try:
+        demande = session.exec(
+            select(Demande).where(Demande.id == demande_id).with_for_update()
+        ).first()
+        if demande is None:
+            raise DemandeNotFoundError(f"Demande {demande_id} introuvable.")
+        if user.role == UserRole.MANAGER and demande.manager_id != user.id:
+            raise DemandeNotFoundError(f"Demande {demande_id} introuvable.")
+        if demande.statut == DemandeStatus.REFUSEE.value:
+            raise DemandeConflictError(
+                "Impossible de modifier la grille d'évaluation d'une demande refusée.",
+                code="DEMANDE_REFUSED",
+            )
+
+        previous_version = _get_current_version_locked(session, demande)
+        cloned_fiche = FicheVersionInput(
+            cause=DemandeCause(previous_version.cause),
+            poste_remplace=previous_version.poste_remplace,
+            justification=previous_version.justification,
+            intitule=previous_version.intitule,
+            missions=previous_version.missions,
+            responsabilites=previous_version.responsabilites,
+            nb_postes=previous_version.nb_postes,
+            lieux=[LieuRepartition.model_validate(item) for item in previous_version.lieux_json],
+            experience_min_mois=previous_version.experience_min_mois,
+            langues=[LangueExigee.model_validate(item) for item in previous_version.langues_json],
+            date_souhaitee=previous_version.date_souhaitee,
+            type_contrat=previous_version.type_contrat,
+            criteres=payload.criteres,
+        )
+
+        now = utcnow()
+        should_lock = (
+            previous_version.locked_at is not None
+            or demande.statut == DemandeStatus.OFFRE_EN_PREPARATION.value
+        )
+        next_numero = demande.version_courante + 1
+        new_version = _create_version_records(
+            session,
+            demande_id=demande_id,
+            numero=next_numero,
+            payload=cloned_fiche,
+            weighted_criteres=weighted_criteres,
+            author_id=user.id,
+            locked_at=now if should_lock else None,
+        )
+        new_version_id = _require_id(new_version.id, "fiche_version")
+
+        demande.version_courante = next_numero
+        session.add(demande)
+        session.flush()
+
+        # Synchronise les offres actives et les affectations d'entretiens non soumises
+        # pour que chaque évaluateur opérationnel reçoive immédiatement cette grille unique.
+        from recrutement_api.modules.entretiens.service import (
+            sync_pending_assignments_for_offre_ids,
+        )
+        from recrutement_api.modules.offres.service import sync_active_offres_grille_version
+
+        synced_offre_ids = sync_active_offres_grille_version(
+            session,
+            demande_id=demande_id,
+            new_fiche_version_id=new_version_id,
+        )
+        synced_assignments = sync_pending_assignments_for_offre_ids(session, synced_offre_ids)
+
+        record_audit_event(
+            session,
+            action="demande.grille_evaluation_mise_a_jour",
+            entity_type="fiche_version",
+            entity_id=new_version_id,
+            actor=_audit_actor(user),
+            old_status=demande.statut,
+            new_status=demande.statut,
+            motif=payload.motif_modification,
+            demande_id=demande_id,
+            fiche_version_id=new_version_id,
+            metadata={
+                "ancienne_version": previous_version.numero,
+                "nouvelle_version": next_numero,
+                "nb_criteres": len(weighted_criteres),
+                "offres_synchronisees": synced_offre_ids,
+                "affectations_synchronisees": synced_assignments,
             },
         )
         session.commit()

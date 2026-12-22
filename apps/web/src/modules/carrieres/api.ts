@@ -4,6 +4,7 @@ import { ApiError, apiGet } from '@/shared/api/http';
 
 export const publicOffreSchema = z.object({
   id: z.number().int(),
+  demande_id: z.number().int().nullable().optional(),
   intitule: z.string(),
   missions: z.string(),
   lieu: z.string(),
@@ -52,6 +53,7 @@ export async function submitPublicApplication(
     cv: File;
     lettre?: File | null;
     photo?: File | null;
+    demandeId?: number | null;
   },
 ): Promise<ApplicationCreated> {
   const form = new FormData();
@@ -63,7 +65,14 @@ export async function submitPublicApplication(
   if (payload.lettre) form.append('lettre', payload.lettre);
   if (payload.photo) form.append('photo', payload.photo);
 
-  const response = await fetch(`/api/public/offres/${String(offreId)}/postuler`, {
+  const endpoint =
+    offreId > 0
+      ? `/api/public/offres/${String(offreId)}/postuler`
+      : payload.demandeId
+        ? `/api/public/demandes/${String(payload.demandeId)}/postuler`
+        : `/api/public/offres/${String(offreId)}/postuler`;
+
+  const response = await fetch(endpoint, {
     method: 'POST',
     body: form,
   });

@@ -16,8 +16,10 @@ export function CareersPage() {
 
   const [search, setSearch] = useState('');
   const [lieuFilter, setLieuFilter] = useState('');
-  const [selectedId, setSelectedId] = useState<number | null>(
-    initialSelectedId && Number.isInteger(initialSelectedId) ? initialSelectedId : null,
+  const [selectedKey, setSelectedKey] = useState<string | null>(
+    initialSelectedId && Number.isInteger(initialSelectedId)
+      ? `o-${String(initialSelectedId)}`
+      : null,
   );
 
   // Formulaire de candidature
@@ -38,13 +40,15 @@ export function CareersPage() {
   });
 
   const offres = useMemo(() => offresQuery.data?.items ?? [], [offresQuery.data]);
+  const getJobKey = (job: PublicOffre): string =>
+    job.id > 0 ? `o-${String(job.id)}` : `d-${String(job.demande_id ?? 0)}`;
   const selectedOffre: PublicOffre | null = useMemo(() => {
-    if (selectedId !== null) {
-      const match = offres.find((item) => item.id === selectedId);
+    if (selectedKey !== null) {
+      const match = offres.find((item) => getJobKey(item) === selectedKey);
       if (match) return match;
     }
     return offres[0] ?? null;
-  }, [offres, selectedId]);
+  }, [offres, selectedKey]);
 
   async function handleApply(event: SubmitEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -67,6 +71,7 @@ export function CareersPage() {
         cv: cvFile,
         lettre: lettreFile,
         photo: photoFile,
+        demandeId: selectedOffre.demande_id,
       });
       setSubmitSuccess(res.message);
       if (!user) {
@@ -189,13 +194,14 @@ export function CareersPage() {
               }}
             >
               {offres.map((offre) => {
-                const isSelected = selectedOffre?.id === offre.id;
+                const key = getJobKey(offre);
+                const isSelected = selectedOffre ? getJobKey(selectedOffre) === key : false;
                 return (
-                  <li key={offre.id}>
+                  <li key={key}>
                     <button
                       type="button"
                       onClick={() => {
-                        setSelectedId(offre.id);
+                        setSelectedKey(key);
                         setSubmitSuccess(null);
                         setSubmitError(null);
                       }}

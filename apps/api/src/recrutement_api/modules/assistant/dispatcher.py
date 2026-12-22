@@ -12,6 +12,7 @@ import logging
 import re
 import unicodedata
 from collections.abc import Sequence
+from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from typing import Any, Literal, cast
 
@@ -44,6 +45,7 @@ from recrutement_api.modules.assistant.graphs.offer_draft_workflow import (
     run_a2_offer_draft_workflow,
 )
 from recrutement_api.modules.assistant.graphs.questions_workflow import (
+    default_interview_resolver,
     run_a9_evaluation_draft_workflow,
     run_a9_preparation_workflow,
 )
@@ -121,7 +123,12 @@ from recrutement_api.modules.demandes.service import (
     list_demandes,
 )
 from recrutement_api.modules.documents.service import get_accessible_candidature_ids
-from recrutement_api.modules.entretiens.models import ModaliteEntretien, TypeEntretien
+from recrutement_api.modules.entretiens.models import (
+    EvaluationAssignmentStatus,
+    ModaliteEntretien,
+    StatutEntretien,
+    TypeEntretien,
+)
 from recrutement_api.modules.entretiens.schemas import (
     AnnulerEntretienRequest,
     DesistementRequest,
@@ -137,6 +144,7 @@ from recrutement_api.modules.entretiens.service import (
     declarer_desistement,
     get_candidature_contraintes,
     get_entretien_detail,
+    get_entretien_evaluation_context,
     list_disponibilites,
     list_entretiens,
     reprogrammer_entretien,
@@ -148,6 +156,7 @@ from recrutement_api.modules.offres.service import (
     get_offre_audit_context,
     get_offre_criteres,
     get_offre_detail,
+    get_offre_notification_info,
     list_cabinets,
     list_offres,
 )
@@ -215,21 +224,228 @@ def _resolve_active_offre_id(
     return None
 
 
+@dataclass(frozen=True, slots=True)
+class _ResolvedEvaluatorInterview:
+    entretien_id: int | None
+    candidature_id: int | None
+    candidate_label: str
+    status: Literal["ACTIVE", "SUBMITTED", "REVOKED", "NONE", "AMBIGUOUS"]
+    available_active_labels: tuple[str, ...] = ()
+
+
+def _candidate_name_match_score(norm_message: str, candidate_label: str) -> int:
+    """Calcule un score de correspondance entre le message et le nom d'un candidat."""
+    norm_cand = _normalize_plain(candidate_label)
+    if not norm_cand or not norm_message:
+        return 0
+    if norm_cand in norm_message:
+        return 100
+    parts = [p for p in norm_cand.split() if len(p) >= 3]
+    if not parts:
+        return 0
+    reversed_name = " ".join(reversed(parts))
+    if len(parts) >= 2 and reversed_name in norm_message:
+        return 95
+    matched = sum(1 for token in parts if token in norm_message)
+    if matched == len(parts):
+        return 90
+    if matched > 0:
+        return matched * 30
+    return 0
+
+
+def _resolve_evaluator_interview(
+    session: Session,
+    auth_user: AuthenticatedUser,
+    explicit_entretien_id: int | None,
+    *,
+    message: str = "",
+) -> _ResolvedEvaluatorInterview:
+    """Résout l'entretien actif pertinent d'un évaluateur (jamais un entretien révoqué par défaut).
+
+    Fait correspondre le nom du candidat cité dans le message (ex. « lets evaluate the candidate
+    sami youcef ») parmi les affectations actives (`ASSIGNEE`/`EN_COURS`) avant tout repli.
+    """
+    if explicit_entretien_id is not None:
+        ctx = get_entretien_evaluation_context(session, explicit_entretien_id, auth_user.id)
+        if ctx is None:
+            return _ResolvedEvaluatorInterview(None, None, "", "NONE")
+        cand = get_candidature_interview_context(session, ctx.candidature_id)
+        label = (
+            f"{cand.candidat_prenom} {cand.candidat_nom}".strip()
+            if cand is not None
+            else f"Candidature #{ctx.candidature_id}"
+        )
+        if ctx.assignment_status == EvaluationAssignmentStatus.REVOQUEE:
+            return _ResolvedEvaluatorInterview(
+                explicit_entretien_id, ctx.candidature_id, label, "REVOKED"
+            )
+        if ctx.assignment_status == EvaluationAssignmentStatus.SOUMISE:
+            return _ResolvedEvaluatorInterview(
+                explicit_entretien_id, ctx.candidature_id, label, "SUBMITTED"
+            )
+        return _ResolvedEvaluatorInterview(
+            explicit_entretien_id, ctx.candidature_id, label, "ACTIVE"
+        )
+
+    try:
+        page = list_entretiens(session, auth_user, limit=50, offset=0)
+    except Exception:
+        logger.debug("Impossible de lister les entretiens pour user=%s", auth_user.id)
+        return _ResolvedEvaluatorInterview(None, None, "", "NONE")
+
+    if not page.items:
+        return _ResolvedEvaluatorInterview(None, None, "", "NONE")
+
+    norm_msg = _normalize_plain(message)
+    active_entries: list[tuple[int, int, str, int]] = []
+    submitted_entries: list[tuple[int, int, str, int]] = []
+    revoked_entries: list[tuple[int, int, str, int]] = []
+
+    for item in page.items:
+        ctx = get_entretien_evaluation_context(session, item.id, auth_user.id)
+        if ctx is None or ctx.assignment_id is None:
+            continue
+        cand = get_candidature_interview_context(session, ctx.candidature_id)
+        label = (
+            f"{cand.candidat_prenom} {cand.candidat_nom}".strip()
+            if cand is not None
+            else f"Candidature #{ctx.candidature_id}"
+        )
+        score = _candidate_name_match_score(norm_msg, label)
+        campaign_closed = False
+        if ctx.offre_id is not None:
+            info = get_offre_notification_info(session, ctx.offre_id)
+            campaign_closed = bool(info is not None and info.is_closed)
+
+        if (
+            ctx.assignment_status
+            in (EvaluationAssignmentStatus.ASSIGNEE, EvaluationAssignmentStatus.EN_COURS)
+            and ctx.entretien_statut != StatutEntretien.ANNULE
+            and not campaign_closed
+        ):
+            active_entries.append((score, item.id, label, ctx.candidature_id))
+        elif ctx.assignment_status == EvaluationAssignmentStatus.SOUMISE:
+            submitted_entries.append((score, item.id, label, ctx.candidature_id))
+        elif ctx.assignment_status == EvaluationAssignmentStatus.REVOQUEE:
+            revoked_entries.append((score, item.id, label, ctx.candidature_id))
+
+    active_labels = tuple(entry[2] for entry in active_entries)
+
+    # 1. Correspondance par nom de candidat parmi les entretiens ACTIFS
+    active_matches = sorted(
+        [entry for entry in active_entries if entry[0] > 0],
+        key=lambda e: e[0],
+        reverse=True,
+    )
+    if active_matches:
+        _, eid, label, cid = active_matches[0]
+        return _ResolvedEvaluatorInterview(eid, cid, label, "ACTIVE", active_labels)
+
+    # 2. Correspondance par nom parmi les évaluations déjà SOUMISES (lecture seule)
+    submitted_matches = sorted(
+        [entry for entry in submitted_entries if entry[0] > 0],
+        key=lambda e: e[0],
+        reverse=True,
+    )
+    if submitted_matches:
+        _, eid, label, cid = submitted_matches[0]
+        return _ResolvedEvaluatorInterview(eid, cid, label, "SUBMITTED", active_labels)
+
+    # 3. Sinon, premier entretien ACTIF disponible (jamais un entretien révoqué !)
+    if active_entries:
+        _, eid, label, cid = active_entries[0]
+        return _ResolvedEvaluatorInterview(eid, cid, label, "ACTIVE", active_labels)
+
+    # 4. S'il n'y a que des évaluations déjà soumises, ouvrir la plus récente en lecture seule
+    if submitted_entries:
+        _, eid, label, cid = submitted_entries[0]
+        return _ResolvedEvaluatorInterview(eid, cid, label, "SUBMITTED", active_labels)
+
+    # 5. Uniquement des affectations révoquées
+    if revoked_entries:
+        _, eid, label, cid = revoked_entries[0]
+        return _ResolvedEvaluatorInterview(eid, cid, label, "REVOKED", active_labels)
+
+    return _ResolvedEvaluatorInterview(None, None, "", "NONE")
+
+
 def _resolve_active_entretien_id(
     session: Session,
     auth_user: AuthenticatedUser,
     explicit_entretien_id: int | None,
+    *,
+    message: str = "",
 ) -> int | None:
-    if explicit_entretien_id is not None:
-        return explicit_entretien_id
-    try:
-        page = list_entretiens(session, auth_user, limit=1, offset=0)
-    except Exception:
-        logger.debug("Impossible de résoudre un entretien par défaut pour user=%s", auth_user.id)
-        return None
-    if page.items:
-        return page.items[0].id
-    return None
+    resolved = _resolve_evaluator_interview(
+        session,
+        auth_user,
+        explicit_entretien_id,
+        message=message,
+    )
+    return resolved.entretien_id
+
+
+def _build_manager_evaluation_grid_response(
+    session: Session,
+    *,
+    auth_user: AuthenticatedUser,
+    message: str,
+) -> dict[str, Any]:
+    """Ouvre la grille d'évaluation unique d'un poste directement dans le chat pour le Manager."""
+    page = list_demandes(session, auth_user, limit=50, offset=0)
+    non_refused = [item for item in page.items if not item.est_refusee]
+
+    norm_msg = _normalize_plain(message)
+    wants_validated = any(k in norm_msg for k in ("valid", "approuv", "ouverte"))
+
+    matched = None
+    best_score = -1
+    for item in non_refused:
+        norm_title = _normalize_plain(item.intitule_courant)
+        tokens = [t for t in norm_title.split() if len(t) >= 3]
+        score = sum(30 for t in tokens if t in norm_msg)
+        if norm_title and norm_title in norm_msg:
+            score += 100
+        if wants_validated and item.statut == DemandeStatus.OFFRE_EN_PREPARATION:
+            score += 20
+        elif item.statut == DemandeStatus.OFFRE_EN_PREPARATION:
+            score += 5
+        if score > best_score:
+            best_score = score
+            matched = item
+
+    if matched is None:
+        return {
+            "reply_status": "OK",
+            "reply_message": (
+                "Vous n'avez pas encore de demande de recrutement active. Créez d'abord une "
+                "demande pour pouvoir définir la grille d'évaluation unique du poste."
+            ),
+            "open_panel": OpenPanelDirective(
+                panel_id="demande_form",
+                params={},
+                title="Formuler une demande de recrutement",
+            ).model_dump(mode="json"),
+            "ui_blocks": [],
+        }
+
+    open_panel = OpenPanelDirective(
+        panel_id="evaluation_grille",
+        params={"demande_id": matched.id},
+        title=f"Grille d'évaluation du poste — {matched.intitule_courant}",
+    )
+    return {
+        "reply_status": "OK",
+        "reply_message": (
+            f"Voici la grille d'évaluation unique pour le poste « {matched.intitule_courant} » "
+            f"(Demande #{matched.id}, v{matched.version_courante}). Tous les candidats de ce "
+            "poste seront évalués sur exactement ces mêmes critères pondérés par les évaluateurs "
+            "opérationnels. Modifiez ou ajoutez des critères puis enregistrez ci-dessous."
+        ),
+        "open_panel": open_panel.model_dump(mode="json"),
+        "ui_blocks": [],
+    }
 
 
 def _strip_run_log_blocks(blocks: Sequence[dict[str, Any]]) -> list[dict[str, Any]]:
@@ -2358,6 +2574,12 @@ def build_live_subgraph_dispatcher(
                         ),
                         "ui_blocks": _strip_run_log_blocks(a1_res.ui_blocks),
                     }
+            if requested_panel == "evaluation_grille" and context.role in ("manager", "admin"):
+                return _build_manager_evaluation_grid_response(
+                    session,
+                    auth_user=auth_user,
+                    message=message,
+                )
             if requested_panel in ("planning_entretiens", "demandes_list", "offre_detail"):
                 inline = _build_inline_panel_chat_response(
                     session,
@@ -2701,21 +2923,79 @@ def build_live_subgraph_dispatcher(
             }
 
         if target == "A9":
-            resolved_ent_id = _resolve_active_entretien_id(session, auth_user, entretien_id)
-            if resolved_ent_id is None:
+            resolved = _resolve_evaluator_interview(
+                session,
+                auth_user,
+                entretien_id,
+                message=message,
+            )
+            if resolved.entretien_id is None:
                 return _missing_param_response(
                     "Aucun entretien assigné",
                     (
-                        "Aucun entretien ne vous est actuellement assigné. Dès qu'un entretien "
-                        "sera planifié dans « Mes entretiens », je pourrai préparer vos questions "
-                        "ciblées et vous aider à structurer votre grille d'évaluation."
+                        "Aucun entretien actif ne vous est actuellement assigné. Dès que "
+                        "l'évaluateur interne vous affectera un entretien dans « Mes entretiens », "
+                        "vous pourrez ouvrir ici la grille d'évaluation unique du poste."
                     ),
                     [],
+                    open_panel=OpenPanelDirective(
+                        panel_id="planning_entretiens",
+                        params={},
+                        title="Mes entretiens assignés",
+                    ),
                 )
+
             if intention == "aide_grille":
+                # Si l'évaluateur demande simplement d'évaluer un candidat / ouvrir la grille
+                # (sans coller de notes brutes à reformater), on ouvre directement la grille
+                # interactive inline dans le chat avec les critères définis par le Manager.
+                norm_eval_msg = _normalize_plain(message)
+                has_raw_notes = len(message.strip()) >= 120 or any(
+                    k in norm_eval_msg
+                    for k in ("notes brutes", "mettre en forme", "structurer mes notes")
+                )
+                if not has_raw_notes and resolved.status in ("ACTIVE", "SUBMITTED"):
+                    record = default_interview_resolver(
+                        session,
+                        context,
+                        resolved.entretien_id,
+                        context.user_id,
+                    )
+                    nb_criteres = len(record.criteres_assignes) if record is not None else 0
+                    label = (
+                        record.candidate_label if record is not None else resolved.candidate_label
+                    )
+                    a9_open_panel = OpenPanelDirective(
+                        panel_id="evaluation_grille",
+                        params={
+                            "entretien_id": resolved.entretien_id,
+                            "candidature_id": resolved.candidature_id,
+                        },
+                        title=f"Grille d'évaluation — {label}",
+                    )
+                    if resolved.status == "SUBMITTED":
+                        msg = (
+                            f"Votre évaluation pour **{label}** "
+                            f"(Entretien #{resolved.entretien_id}) "
+                            "a déjà été soumise. Voici votre grille en lecture seule ci-dessous."
+                        )
+                    else:
+                        msg = (
+                            f"Voici la grille d'évaluation unique du poste pour **{label}** "
+                            f"(Entretien #{resolved.entretien_id}, {nb_criteres} critère(s) "
+                            "définis par le Manager). Saisissez vos notes (1 à 5) et observations "
+                            "ci-dessous puis cliquez sur Soumettre."
+                        )
+                    return {
+                        "reply_status": "OK",
+                        "reply_message": msg,
+                        "open_panel": a9_open_panel.model_dump(mode="json"),
+                        "ui_blocks": [],
+                    }
+
                 draft_res = run_a9_evaluation_draft_workflow(
                     context=context,
-                    entretien_id=resolved_ent_id,
+                    entretien_id=resolved.entretien_id,
                     notes_brutes=message,
                     session=session,
                     llm=llm_smart,
@@ -2733,7 +3013,7 @@ def build_live_subgraph_dispatcher(
                 }
             prep_res = run_a9_preparation_workflow(
                 context=context,
-                entretien_id=resolved_ent_id,
+                entretien_id=resolved.entretien_id,
                 session=session,
                 llm=llm_smart,
                 run_id=run_id,
