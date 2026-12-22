@@ -2796,3 +2796,42 @@ def revoke_evaluator_assignments_for_offre(session: Session, offre_id: int) -> i
     if assignments:
         session.flush()
     return len(assignments)
+
+
+def sync_pending_assignments_for_offre_ids(
+    session: Session,
+    offre_ids: Sequence[int],
+) -> int:
+    """Aligne les affectations non soumises sur la nouvelle grille unique du poste.
+
+    Réinitialise `critere_ids` sur les affectations actives (`ASSIGNEE`/`EN_COURS`) pour que
+    le module `evaluations` charge automatiquement tous les critères évaluables de la nouvelle
+    version de grille, sans modifier les grilles déjà soumises (`SOUMISE`).
+    """
+    unique_offre_ids = sorted({int(oid) for oid in offre_ids if oid > 0})
+    if not unique_offre_ids:
+        return 0
+    entretien_ids = [
+        int(eid)
+        for eid in session.exec(
+            select(Entretien.id).where(col(Entretien.offre_id).in_(unique_offre_ids))
+        ).all()
+        if eid is not None
+    ]
+    if not entretien_ids:
+        return 0
+    active_values = [status_item.value for status_item in ACTIVE_ASSIGNMENT_STATUSES]
+    assignments = list(
+        session.exec(
+            select(EvaluationAssignment).where(
+                col(EvaluationAssignment.entretien_id).in_(entretien_ids),
+                col(EvaluationAssignment.status).in_(active_values),
+            )
+        ).all()
+    )
+    for assign in assignments:
+        assign.critere_ids = []
+        session.add(assign)
+    if assignments:
+        session.flush()
+    return len(assignments)

@@ -1243,3 +1243,44 @@ def update_offre_status_for_decision(session: Session, offre_id: int, new_status
     offre.statut = validated.value
     session.add(offre)
     session.flush()
+
+
+def sync_active_offres_grille_version(
+    session: Session,
+    *,
+    demande_id: int,
+    new_fiche_version_id: int,
+) -> list[int]:
+    """Synchronise la grille d'évaluation unique sur les offres actives d'une demande.
+
+    Met à jour `Offre.fiche_version_id` et la version courante `OffreVersion.fiche_version_id`
+    pour toute offre non clôturée afin que tous les évaluateurs opérationnels reçoivent la
+    même grille unique définie par le Manager, sans altérer les évaluations déjà soumises.
+    """
+    closed_values = [item.value for item in CLOSED_OFFRE_STATUSES]
+    active_offres = list(
+        session.exec(
+            select(Offre).where(
+                Offre.demande_id == demande_id,
+                col(Offre.statut).notin_(closed_values),
+            )
+        ).all()
+    )
+    updated_ids: list[int] = []
+    for offre in active_offres:
+        offre_id = _require_id(offre.id, "offre")
+        offre.fiche_version_id = new_fiche_version_id
+        session.add(offre)
+        current_version = session.exec(
+            select(OffreVersion).where(
+                OffreVersion.offre_id == offre_id,
+                OffreVersion.numero == offre.version_courante,
+            )
+        ).first()
+        if current_version is not None:
+            current_version.fiche_version_id = new_fiche_version_id
+            session.add(current_version)
+        updated_ids.append(offre_id)
+    if updated_ids:
+        session.flush()
+    return updated_ids

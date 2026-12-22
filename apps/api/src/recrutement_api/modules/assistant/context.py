@@ -90,8 +90,9 @@ ROLE_ASSISTANTS: dict[InternalRole, frozenset[AssistantCode]] = {
 
 ROLE_CAPABILITIES_HINT: dict[InternalRole, str] = {
     "manager": (
-        "Vous pouvez formuler ou préciser vos demandes de recrutement, consulter vos dossiers "
-        "et émettre vos avis sur les candidatures et décisions finales."
+        "Vous pouvez formuler ou préciser vos demandes de recrutement, définir la grille "
+        "d'évaluation unique de vos postes, consulter vos dossiers et émettre vos avis sur "
+        "les candidatures et décisions finales."
     ),
     "drh": (
         "Vous pouvez examiner les demandes, valider les stratégies de diffusion, analyser les "

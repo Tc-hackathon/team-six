@@ -3,6 +3,10 @@ export { DrhReviewPanel, type DrhReviewPanelProps } from './DrhReviewPanel';
 export { ManagerDecisionsPanel } from './ManagerDecisionsPanel';
 export { ManagerDemandeDrawer } from './ManagerDemandeDrawer';
 export { ManagerDemandesPanel } from './ManagerDemandesPanel';
+export {
+  ManagerEvaluationGridBuilder,
+  type ManagerEvaluationGridBuilderProps,
+} from './ManagerEvaluationGridBuilder';
 export { NineStepTimeline } from './NineStepTimeline';
 export { PrecisionResponseDrawer } from './PrecisionResponseDrawer';
 export { SuiviDemandesPanel } from './SuiviDemandesPanel';

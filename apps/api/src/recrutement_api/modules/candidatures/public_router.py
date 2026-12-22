@@ -37,6 +37,7 @@ from recrutement_api.modules.candidatures.ports import (
     AuditPort,
     get_audit_port,
 )
+from recrutement_api.modules.demandes.models import Demande, DemandeStatus, FicheVersion
 from recrutement_api.modules.documents import service as doc_service
 from recrutement_api.modules.documents.errors import DocumentError, DocumentTooLargeError
 from recrutement_api.modules.documents.models import MAX_DOCUMENT_SIZE_BYTES, DocumentType
@@ -59,6 +60,9 @@ RecruiterImportDep = Annotated[
 ]
 
 PUBLIC_OPEN_STATUSES: tuple[str, ...] = (
+    OffreStatus.OFFRE_EN_PREPARATION.value,
+    OffreStatus.STRATEGIE_A_VALIDER.value,
+    OffreStatus.REVISION_STRATEGIE_DEMANDEE.value,
     OffreStatus.OUVERTE_PRESELECTION.value,
     OffreStatus.EN_EVALUATION.value,
 )
@@ -67,6 +71,7 @@ _READ_CHUNK_BYTES = 64 * 1024
 
 class PublicOffreRead(BaseModel):
     id: int
+    demande_id: int | None = None
     intitule: str
     missions: str
     lieu: str
@@ -121,6 +126,7 @@ def _fetch_public_offre(session: Session, offre_id: int) -> PublicOffreRead | No
         return None
     return PublicOffreRead(
         id=offre.id,
+        demande_id=offre.demande_id,
         intitule=version.intitule,
         missions=version.missions,
         lieu=version.lieu,
@@ -130,6 +136,100 @@ def _fetch_public_offre(session: Session, offre_id: int) -> PublicOffreRead | No
         statut=offre.statut,
         created_at=offre.created_at.isoformat(),
     )
+
+
+def _format_fiche_lieu(lieux_json: list[dict[str, object]]) -> str:
+    parts = [
+        f"{item.get('wilaya', '')} ({item.get('nb_postes', 1)})"
+        if item.get("nb_postes")
+        else str(item.get("wilaya", ""))
+        for item in lieux_json
+        if isinstance(item, dict) and item.get("wilaya")
+    ]
+    return ", ".join(parts) if parts else "Algérie"
+
+
+def _format_fiche_qualifications(version: FicheVersion) -> str:
+    bits: list[str] = []
+    if version.experience_min_mois > 0:
+        annees = round(version.experience_min_mois / 12, 1)
+        bits.append(f"Expérience minimale : {annees:g} an(s) ({version.experience_min_mois} mois)")
+    if version.langues_json:
+        langs = ", ".join(
+            f"{item.get('langue', '')} ({item.get('niveau', '')})"
+            for item in version.langues_json
+            if isinstance(item, dict) and item.get("langue")
+        )
+        if langs:
+            bits.append(f"Langues : {langs}")
+    if version.responsabilites:
+        bits.append(version.responsabilites)
+    return "\n".join(bits) if bits else version.missions
+
+
+def _format_fiche_conditions(version: FicheVersion) -> str:
+    parts: list[str] = []
+    if version.type_contrat:
+        parts.append(f"Contrat : {version.type_contrat}")
+    parts.append(f"Postes ouverts : {version.nb_postes}")
+    if version.date_souhaitee:
+        parts.append(f"Prise de poste souhaitée : {version.date_souhaitee.isoformat()}")
+    return " · ".join(parts)
+
+
+def _ensure_offre_for_validated_demande(
+    session: Session, demande_id: int
+) -> PublicOffreRead | None:
+    """Retourne l'offre liée à une demande validée, ou la matérialise atomiquement si absente."""
+    existing_offre = session.exec(
+        select(Offre)
+        .where(
+            Offre.demande_id == demande_id,
+            col(Offre.statut).in_(list(PUBLIC_OPEN_STATUSES)),
+        )
+        .order_by(col(Offre.id).desc())
+    ).first()
+    if existing_offre is not None and existing_offre.id is not None:
+        return _fetch_public_offre(session, existing_offre.id)
+
+    demande = session.get(Demande, demande_id)
+    if demande is None or demande.statut != DemandeStatus.OFFRE_EN_PREPARATION.value:
+        return None
+    fiche = session.exec(
+        select(FicheVersion).where(
+            FicheVersion.demande_id == demande_id,
+            FicheVersion.numero == demande.version_courante,
+        )
+    ).first()
+    if fiche is None or fiche.id is None:
+        return None
+
+    offre = Offre(
+        demande_id=demande_id,
+        recruteur_id=demande.manager_id,
+        fiche_version_id=fiche.id,
+        statut=OffreStatus.OUVERTE_PRESELECTION.value,
+        version_courante=1,
+    )
+    session.add(offre)
+    session.flush()
+    offre_id = int(offre.id or 0)
+    offre_ver = OffreVersion(
+        offre_id=offre_id,
+        numero=1,
+        fiche_version_id=fiche.id,
+        intitule=fiche.intitule,
+        missions=fiche.missions,
+        lieu=_format_fiche_lieu(fiche.lieux_json),
+        qualifications=_format_fiche_qualifications(fiche),
+        conditions=_format_fiche_conditions(fiche),
+        pieces_requises=["cv"],
+        motif_modification=None,
+        author_id=demande.manager_id,
+    )
+    session.add(offre_ver)
+    session.commit()
+    return _fetch_public_offre(session, offre_id)
 
 
 def _send_application_ack_email(
@@ -205,11 +305,12 @@ def list_public_offres(
     all_rows = session.exec(
         base_stmt.order_by(col(Offre.created_at).desc(), col(Offre.id).desc())
     ).all()
-    total = len(all_rows)
-    page_rows = all_rows[offset : offset + limit]
-    items = [
+    covered_demande_ids = {offre.demande_id for offre, _ in all_rows}
+
+    combined: list[PublicOffreRead] = [
         PublicOffreRead(
             id=int(offre.id),
+            demande_id=offre.demande_id,
             intitule=version.intitule,
             missions=version.missions,
             lieu=version.lieu,
@@ -219,9 +320,55 @@ def list_public_offres(
             statut=offre.statut,
             created_at=offre.created_at.isoformat(),
         )
-        for offre, version in page_rows
+        for offre, version in all_rows
         if offre.id is not None
     ]
+
+    # Expose également chaque demande validée par la DRH même avant création manuelle d'offre,
+    # afin que les candidats puissent la voir et postuler immédiatement depuis leur tableau de bord.
+    validated_demande_rows = session.exec(
+        select(Demande, FicheVersion)
+        .join(
+            FicheVersion,
+            (col(FicheVersion.demande_id) == col(Demande.id))
+            & (col(FicheVersion.numero) == col(Demande.version_courante)),
+        )
+        .where(col(Demande.statut) == DemandeStatus.OFFRE_EN_PREPARATION.value)
+        .order_by(col(Demande.created_at).desc(), col(Demande.id).desc())
+    ).all()
+
+    q_lower = q.strip().lower() if q and q.strip() else ""
+    lieu_lower = lieu.strip().lower() if lieu and lieu.strip() else ""
+    for demande, fiche in validated_demande_rows:
+        if demande.id is None or demande.id in covered_demande_ids:
+            continue
+        lieu_text = _format_fiche_lieu(fiche.lieux_json)
+        qualifs_text = _format_fiche_qualifications(fiche)
+        if q_lower and not (
+            q_lower in fiche.intitule.lower()
+            or q_lower in fiche.missions.lower()
+            or q_lower in qualifs_text.lower()
+        ):
+            continue
+        if lieu_lower and lieu_lower not in lieu_text.lower():
+            continue
+        combined.append(
+            PublicOffreRead(
+                id=0,
+                demande_id=demande.id,
+                intitule=fiche.intitule,
+                missions=fiche.missions,
+                lieu=lieu_text,
+                qualifications=qualifs_text,
+                conditions=_format_fiche_conditions(fiche),
+                pieces_requises=["cv"],
+                statut=DemandeStatus.OFFRE_EN_PREPARATION.value,
+                created_at=demande.created_at.isoformat(),
+            )
+        )
+
+    total = len(combined)
+    items = combined[offset : offset + limit]
     return PublicOffreListRead(items=items, total=total)
 
 
@@ -390,6 +537,49 @@ async def postuler_offre_publique(
         offre_id=offre_id,
         document_id=cv_doc.id,
         message=f"Votre candidature pour « {offre.intitule} » a bien été enregistrée.",
+    )
+
+
+@router.post(
+    "/public/demandes/{demande_id}/postuler",
+    response_model=ApplicationCreatedResponse,
+    status_code=status.HTTP_201_CREATED,
+    dependencies=[Depends(rate_limit("public_apply", max_requests=10, window_seconds=60))],
+    summary="Postule directement sur une demande validée (matérialise l'offre si besoin)",
+)
+async def postuler_demande_validee(
+    demande_id: int,
+    background_tasks: BackgroundTasks,
+    session: SessionDep,
+    settings: SettingsDep,
+    audit_port: AuditDep,
+    nom: Annotated[str, Form(min_length=1, max_length=120)],
+    prenom: Annotated[str, Form(min_length=1, max_length=120)],
+    email: Annotated[str, Form(min_length=3, max_length=320)],
+    cv: Annotated[UploadFile, File(...)],
+    telephone: Annotated[str | None, Form(max_length=40)] = None,
+    lettre: Annotated[UploadFile | None, File()] = None,
+    photo: Annotated[UploadFile | None, File()] = None,
+) -> ApplicationCreatedResponse:
+    offre = _ensure_offre_for_validated_demande(session, demande_id)
+    if offre is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Ce poste validé n'est pas disponible aux candidatures.",
+        )
+    return await postuler_offre_publique(
+        offre_id=offre.id,
+        background_tasks=background_tasks,
+        session=session,
+        settings=settings,
+        audit_port=audit_port,
+        nom=nom,
+        prenom=prenom,
+        email=email,
+        cv=cv,
+        telephone=telephone,
+        lettre=lettre,
+        photo=photo,
     )
 
 

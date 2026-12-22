@@ -42,15 +42,18 @@ export function EvaluationGridDrawer({
 
   const evaluation = query.data ?? null;
 
-  const [hydratedId, setHydratedId] = useState<number | null>(null);
+  const [hydratedKey, setHydratedKey] = useState<string | null>(null);
   const [notesByCritere, setNotesByCritere] = useState<Record<number, EvaluationNoteInput>>({});
   const [appreciation, setAppreciation] = useState('');
   const [recommandation, setRecommandation] = useState<RecommandationEvaluation | null>(null);
   const [validationError, setValidationError] = useState<string | null>(null);
   const [feedback, setFeedback] = useState<string | null>(null);
 
-  if (evaluation && hydratedId !== evaluation.id) {
-    setHydratedId(evaluation.id);
+  const currentHydrationKey = evaluation
+    ? `${String(evaluation.entretien_id)}:${String(evaluation.id)}:${String(evaluation.grille_version_id)}:${String(evaluation.notes.length)}`
+    : null;
+  if (evaluation && currentHydrationKey && hydratedKey !== currentHydrationKey) {
+    setHydratedKey(currentHydrationKey);
     const nextNotes: Record<number, EvaluationNoteInput> = {};
     for (const item of evaluation.notes) {
       nextNotes[item.critere_id] = {
@@ -254,6 +257,7 @@ export function EvaluationGridDrawer({
               <div className="eval-criterion-card__head">
                 <div>
                   <strong>{label}</strong>
+                  {row.categorie ? <span className="drh-chip"> {row.categorie}</span> : null}
                   {row.poids !== null ? (
                     <span className="drh-muted"> · Poids {row.poids}%</span>
                   ) : null}

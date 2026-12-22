@@ -105,6 +105,19 @@ class NewVersionRequest(FicheVersionInput):
     motif_modification: str = Field(min_length=3, max_length=2000)
 
 
+class GrilleEvaluationUpdateRequest(BaseModel):
+    """Mise à jour dédiée de la grille d'évaluation unique d'un poste par le Manager."""
+
+    model_config = ConfigDict(str_strip_whitespace=True)
+
+    criteres: list[CritereInput] = Field(min_length=1)
+    motif_modification: str = Field(
+        default="Définition de la grille d'évaluation unique du poste",
+        min_length=3,
+        max_length=2000,
+    )
+
+
 class DemandeCritereRead(BaseModel):
     id: int
     fiche_version_id: int

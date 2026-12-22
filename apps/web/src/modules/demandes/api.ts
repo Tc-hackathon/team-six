@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 
-import { apiGet, apiPatch, apiPost } from '@/shared/api/http';
+import { apiGet, apiPatch, apiPost, apiPut } from '@/shared/api/http';
 
 import {
   type AvisManagerRead,
@@ -388,6 +388,45 @@ export function useOffreDecision(offreId: number | null) {
     queryFn: ({ signal }) => fetchOffreDecision(offreId ?? 0, signal),
     enabled: offreId !== null && offreId > 0,
     retry: false,
+  });
+}
+
+export interface UpdateDemandeGrilleInput {
+  demandeId: number;
+  criteres: Array<{
+    libelle: string;
+    competence_id: number | null;
+    categorie: CritereCategorie;
+    rang: number;
+    poids: number | null;
+    mode_verification: ModeVerification;
+    description: string | null;
+  }>;
+  motif_modification: string;
+}
+
+export function updateDemandeGrilleEvaluation(
+  input: UpdateDemandeGrilleInput,
+): Promise<DemandeDetailRead> {
+  return apiPut(
+    `/demandes/${String(input.demandeId)}/grille-evaluation`,
+    {
+      criteres: input.criteres,
+      motif_modification: input.motif_modification,
+    },
+    demandeDetailReadSchema,
+  );
+}
+
+export function useUpdateDemandeGrilleMutation() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (input: UpdateDemandeGrilleInput) => updateDemandeGrilleEvaluation(input),
+    onSuccess: async (updated) => {
+      queryClient.setQueryData(demandesKeys.detail(updated.id), updated);
+      await queryClient.invalidateQueries({ queryKey: demandesKeys.all });
+      await queryClient.invalidateQueries({ queryKey: demandesKeys.offres });
+    },
   });
 }
 

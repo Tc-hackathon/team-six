@@ -248,6 +248,7 @@ ROLE_ALLOWED_PANELS: dict[InternalRole, frozenset[OpenPanelId]] = {
         {
             "demande_form",
             "demandes_list",
+            "evaluation_grille",
             "synthese_decision",
             "offre_detail",
             "document_viewer",
@@ -620,8 +621,28 @@ def detect_cross_role_forbidden_intent(
             ),
         )
 
-    # 7. Remplir / soumettre une grille d'évaluation opérationnelle (Évaluateur)
-    if role not in ("evaluateur", "evaluateur_interne") and any(
+    # 7. Remplir / soumettre une grille d'évaluation d'entretien (Évaluateur)
+    # Note : le Manager EST autorisé à créer / modifier la grille d'évaluation unique de ses postes.
+    if role == "manager" and any(
+        p in norm
+        for p in (
+            "remplir la grille",
+            "soumettre ma grille",
+            "noter le candidat",
+            "evaluer le candidat",
+        )
+    ):
+        return IntentClassification(
+            intention="aide_grille",
+            confiance=0.93,
+            panel_id="evaluation_grille",
+            raison=(
+                "La notation d'un candidat en entretien est réservée aux Évaluateurs. "
+                "En tant que Manager, vous pouvez en revanche définir ou modifier la grille "
+                "d'évaluation unique de vos postes."
+            ),
+        )
+    if role not in ("evaluateur", "evaluateur_interne", "manager") and any(
         p in norm for p in ("remplir la grille", "soumettre ma grille", "grille d'evaluation")
     ):
         return IntentClassification(
@@ -786,7 +807,19 @@ def classify_intent_deterministic(
             )
         if any(
             k in norm
-            for k in ("notes brutes", "mettre en forme", "remplir la grille", "brouillon", "grille")
+            for k in (
+                "notes brutes",
+                "mettre en forme",
+                "remplir la grille",
+                "brouillon",
+                "grille",
+                "evaluate",
+                "evaluer",
+                "evaluation",
+                "noter",
+                "score",
+                "grade",
+            )
         ):
             return IntentClassification(
                 intention="aide_grille",
@@ -809,6 +842,28 @@ def classify_intent_deterministic(
             )
 
     elif role == "manager":
+        if any(
+            k in norm
+            for k in (
+                "grille d'evaluation",
+                "grille d evaluation",
+                "grille evaluation",
+                "evaluation grid",
+                "grille de criteres",
+                "grille du poste",
+                "criteres d'evaluation",
+                "creer la grille",
+                "create evaluation grid",
+                "create the grille",
+                "modifier la grille",
+            )
+        ):
+            return IntentClassification(
+                intention="ouvrir_panneau",
+                confiance=0.94,
+                panel_id="evaluation_grille",
+                raison="Définition ou mise à jour de la grille d'évaluation unique du poste.",
+            )
         wants_raw_form_open = any(
             k in norm
             for k in (
@@ -923,14 +978,84 @@ def _detect_direct_workspace_listing_intent(
     *,
     role: InternalRole,
 ) -> IntentClassification | None:
-    """Détecte de façon déterministe une consultation directe de ses propres demandes.
+    """Détecte de façon déterministe les accès directs métier (demandes, grilles, canaux).
 
-    Évite que le classifieur LLM ne confonde « j'ai quoi dans mes demandes » ou « voir mes
-    demandes » avec une recherche documentaire RAG sur les CV (`A4`), tout en respectant
-    strictement `ROLE_ALLOWED_PANELS[role]`.
+    Évite que le classifieur LLM ne confonde une demande opérationnelle claire avec une
+    recherche RAG documentaire (`A4`), tout en respectant strictement `ROLE_ALLOWED_PANELS`.
     """
     norm = _normalize(message)
-    if not norm or "demandes_list" not in ROLE_ALLOWED_PANELS.get(role, frozenset()):
+    if not norm:
+        return None
+
+    # 1. Manager : définition / modification de la grille d'évaluation unique d'un poste
+    if role == "manager" and any(
+        k in norm
+        for k in (
+            "grille d'evaluation",
+            "grille d evaluation",
+            "grille evaluation",
+            "evaluation grid",
+            "grille de criteres",
+            "grille du poste",
+            "criteres d'evaluation",
+            "creer la grille",
+            "create evaluation grid",
+            "create the grille",
+            "modifier la grille",
+        )
+    ):
+        return IntentClassification(
+            intention="ouvrir_panneau",
+            confiance=0.95,
+            panel_id="evaluation_grille",
+            raison="Définition ou modification de la grille d'évaluation unique du poste.",
+        )
+
+    # 2. Évaluateur opérationnel : évaluer un candidat avec la grille unique du poste
+    if role == "evaluateur" and any(
+        k in norm
+        for k in (
+            "evaluate",
+            "evaluer",
+            "noter le candidat",
+            "remplir la grille",
+            "grille d'evaluation",
+            "grille d evaluation",
+            "evaluation grid",
+            "ouvrir la grille",
+            "open the grid",
+        )
+    ):
+        return IntentClassification(
+            intention="aide_grille",
+            confiance=0.94,
+            panel_id="evaluation_grille",
+            raison="Évaluation d'un candidat assigné avec la grille unique du poste.",
+        )
+
+    # 3. Recruteur : choix des canaux de recrutement (A3)
+    if any(
+        k in norm
+        for k in (
+            "recruitment channel",
+            "recuirtement channel",
+            "proper channel",
+            "choose the proper",
+            "which channel",
+            "sourcing channel",
+            "choisir le canal",
+            "quels canaux",
+            "canal de recrutement",
+        )
+    ) and "strategie_canaux" in INTENTIONS.get(role, ()):
+        return IntentClassification(
+            intention="strategie_canaux",
+            confiance=0.94,
+            panel_id="strategie_diffusion",
+            raison="Choix des canaux de recrutement demandé (A3).",
+        )
+
+    if "demandes_list" not in ROLE_ALLOWED_PANELS.get(role, frozenset()):
         return None
     # Ne court-circuite jamais une vraie recherche sur les CV/candidats/documents ni une création.
     if any(
@@ -974,46 +1099,6 @@ def _detect_direct_workspace_listing_intent(
             confiance=0.95,
             panel_id="demandes_list",
             raison="Consultation directe du suivi des demandes autorisé pour ce rôle.",
-        )
-    if any(
-        k in norm
-        for k in (
-            "recruitment channel",
-            "recuirtement channel",
-            "proper channel",
-            "choose the proper",
-            "which channel",
-            "sourcing channel",
-            "choisir le canal",
-            "quels canaux",
-            "canal de recrutement",
-        )
-    ) and "strategie_canaux" in INTENTIONS.get(role, ()):
-        return IntentClassification(
-            intention="strategie_canaux",
-            confiance=0.94,
-            panel_id="strategie_diffusion",
-            raison="Choix des canaux de recrutement demandé (A3).",
-        )
-    if any(
-        k in norm
-        for k in (
-            "recruitment channel",
-            "recuirtement channel",
-            "proper channel",
-            "choose the proper",
-            "which channel",
-            "sourcing channel",
-            "choisir le canal",
-            "quels canaux",
-            "canal de recrutement",
-        )
-    ) and "strategie_canaux" in INTENTIONS.get(role, ()):
-        return IntentClassification(
-            intention="strategie_canaux",
-            confiance=0.94,
-            panel_id="strategie_diffusion",
-            raison="Choix des canaux de recrutement demandé (A3).",
         )
     return None
 

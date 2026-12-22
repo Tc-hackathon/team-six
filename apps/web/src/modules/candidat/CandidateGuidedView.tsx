@@ -91,7 +91,7 @@ export function CandidateGuidedView() {
 
   // Onglet Offres ouvertes · Postuler
   const [jobSearch, setJobSearch] = useState('');
-  const [selectedJobId, setSelectedJobId] = useState<number | null>(null);
+  const [selectedJobKey, setSelectedJobKey] = useState<string | null>(null);
   const [telephone, setTelephone] = useState('');
   const [cvFile, setCvFile] = useState<File | null>(null);
   const [photoFile, setPhotoFile] = useState<File | null>(null);
@@ -106,7 +106,8 @@ export function CandidateGuidedView() {
   const publicOffresQuery = useQuery({
     queryKey: ['public', 'offres', 'candidate-portal', jobSearch],
     queryFn: ({ signal }) => fetchPublicOffres({ q: jobSearch }, signal),
-    enabled: activeTab === 'jobs',
+    enabled: true,
+    retry: false,
   });
 
   const candidatures = useMemo(() => candidaturesQuery.data?.items ?? [], [candidaturesQuery.data]);
@@ -116,17 +117,19 @@ export function CandidateGuidedView() {
   );
   const allEntretiens = useMemo(() => entretiensQuery.data?.items ?? [], [entretiensQuery.data]);
   const openJobs = useMemo(() => publicOffresQuery.data?.items ?? [], [publicOffresQuery.data]);
+  const getJobKey = (job: PublicOffre): string =>
+    job.id > 0 ? `o-${String(job.id)}` : `d-${String(job.demande_id ?? 0)}`;
   const appliedOffreIds = useMemo(
     () => new Set(candidatures.map((cand) => cand.offre_id)),
     [candidatures],
   );
   const selectedJob: PublicOffre | null = useMemo(() => {
-    if (selectedJobId !== null) {
-      const found = openJobs.find((job) => job.id === selectedJobId);
+    if (selectedJobKey !== null) {
+      const found = openJobs.find((job) => getJobKey(job) === selectedJobKey);
       if (found) return found;
     }
     return openJobs[0] ?? null;
-  }, [openJobs, selectedJobId]);
+  }, [openJobs, selectedJobKey]);
 
   const offerTitleByCandidatureId = useMemo(() => {
     const map = new Map<number, string>();
@@ -187,6 +190,7 @@ export function CandidateGuidedView() {
         cv: cvFile,
         photo: photoFile,
         lettre: lettreFile,
+        demandeId: selectedJob.demande_id,
       });
       setApplySuccess(res.message);
       setTelephone('');
@@ -195,6 +199,7 @@ export function CandidateGuidedView() {
       setLettreFile(null);
       void queryClient.invalidateQueries({ queryKey: candidatKeys.candidatures });
       void queryClient.invalidateQueries({ queryKey: candidatKeys.notifications });
+      void queryClient.invalidateQueries({ queryKey: ['public', 'offres'] });
     } catch (err) {
       setApplyError(
         err instanceof ApiError ? err.detail : 'Impossible d’enregistrer votre candidature.',
@@ -307,7 +312,7 @@ export function CandidateGuidedView() {
                 setActiveTab('jobs');
               }}
             >
-              Offres ouvertes · Postuler
+              Offres ouvertes · Postuler{openJobs.length > 0 ? ` (${String(openJobs.length)})` : ''}
             </button>
           </div>
         </section>
@@ -418,14 +423,15 @@ export function CandidateGuidedView() {
                   }}
                 >
                   {openJobs.map((job) => {
-                    const isSelected = selectedJob?.id === job.id;
-                    const alreadyApplied = appliedOffreIds.has(job.id);
+                    const key = getJobKey(job);
+                    const isSelected = selectedJob ? getJobKey(selectedJob) === key : false;
+                    const alreadyApplied = job.id > 0 && appliedOffreIds.has(job.id);
                     return (
-                      <li key={job.id}>
+                      <li key={key}>
                         <button
                           type="button"
                           onClick={() => {
-                            setSelectedJobId(job.id);
+                            setSelectedJobKey(key);
                             setApplyError(null);
                             setApplySuccess(null);
                           }}
@@ -462,11 +468,14 @@ export function CandidateGuidedView() {
                     <header className="cand-application-card__head">
                       <div>
                         <p className="cand-application-card__ref">
-                          Offre #{selectedJob.id} · {selectedJob.lieu}
+                          {selectedJob.id > 0
+                            ? `Offre #${String(selectedJob.id)}`
+                            : `Poste validé #${String(selectedJob.demande_id ?? 0)}`}{' '}
+                          · {selectedJob.lieu}
                         </p>
                         <h3 className="cand-application-card__title">{selectedJob.intitule}</h3>
                       </div>
-                      {appliedOffreIds.has(selectedJob.id) ? (
+                      {selectedJob.id > 0 && appliedOffreIds.has(selectedJob.id) ? (
                         <StatusBadge
                           status="DEJA_POSTULE"
                           label="Candidature déposée"
@@ -590,6 +599,73 @@ export function CandidateGuidedView() {
 
         {activeTab === 'applications' ? (
           <>
+            {openJobs.length > 0 ? (
+              <section
+                className="cand-section"
+                aria-labelledby="cand-open-positions-preview-heading"
+              >
+                <div className="cand-section__header">
+                  <h2 id="cand-open-positions-preview-heading">
+                    Postes ouverts ({openJobs.length})
+                  </h2>
+                  <p className="cand-muted">
+                    Chaque poste validé par nos équipes est ouvert aux candidatures directement
+                    depuis votre espace.
+                  </p>
+                </div>
+                <div className="cand-applications-list">
+                  {openJobs.map((job) => {
+                    const key = getJobKey(job);
+                    const alreadyApplied = job.id > 0 && appliedOffreIds.has(job.id);
+                    return (
+                      <article
+                        key={key}
+                        className="cand-application-card"
+                        style={{
+                          display: 'flex',
+                          justifyContent: 'space-between',
+                          alignItems: 'center',
+                          gap: '0.75rem',
+                          flexWrap: 'wrap',
+                        }}
+                      >
+                        <div>
+                          <p className="cand-application-card__ref">
+                            {job.id > 0
+                              ? `Offre #${String(job.id)}`
+                              : `Demande validée #${String(job.demande_id ?? 0)}`}{' '}
+                            · {job.lieu}
+                          </p>
+                          <h3 className="cand-application-card__title">{job.intitule}</h3>
+                        </div>
+                        {alreadyApplied ? (
+                          <StatusBadge
+                            status="DEJA_POSTULE"
+                            label="Candidature déposée"
+                            tone="success"
+                          />
+                        ) : (
+                          <button
+                            type="button"
+                            className="btn btn--primary btn--sm"
+                            onClick={() => {
+                              setSelectedJobKey(key);
+                              setApplyError(null);
+                              setApplySuccess(null);
+                              setActiveTab('jobs');
+                            }}
+                          >
+                            <span>Postuler à ce poste</span>
+                            <ArrowRightIcon size={14} />
+                          </button>
+                        )}
+                      </article>
+                    );
+                  })}
+                </div>
+              </section>
+            ) : null}
+
             <section className="cand-section" aria-labelledby="cand-applications-heading">
               <div className="cand-section__header">
                 <h2 id="cand-applications-heading">Mes candidatures</h2>
