@@ -1,6 +1,6 @@
 ## Production (Fly.io)
 
-- URL : https://doxa-recrutement-api.fly.dev
+- URL : https://team-six-rho.vercel.app
 - Rôle : admin
 - Email : admin@doxa.dz
 - Mot de passe : PZtDIy_XcIRS5VRYaQR1HlT7
