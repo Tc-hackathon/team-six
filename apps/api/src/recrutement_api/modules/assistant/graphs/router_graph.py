@@ -217,6 +217,7 @@ INTENTIONS: dict[InternalRole, tuple[str, ...]] = {
 ROLE_ALLOWED_PANELS: dict[InternalRole, frozenset[OpenPanelId]] = {
     "recruteur": frozenset(
         {
+            "demandes_list",
             "offre_detail",
             "candidatures_kanban",
             "synthese_decision",
@@ -227,6 +228,7 @@ ROLE_ALLOWED_PANELS: dict[InternalRole, frozenset[OpenPanelId]] = {
     ),
     "evaluateur_interne": frozenset(
         {
+            "demandes_list",
             "planning_entretiens",
             "offre_detail",
             "document_viewer",
@@ -235,6 +237,7 @@ ROLE_ALLOWED_PANELS: dict[InternalRole, frozenset[OpenPanelId]] = {
     ),
     "evaluateur": frozenset(
         {
+            "demandes_list",
             "planning_entretiens",
             "evaluation_grille",
             "document_viewer",

@@ -55,6 +55,7 @@ from recrutement_api.modules.assistant.graphs.reschedule_workflow import (
     start_a6_action_workflow,
 )
 from recrutement_api.modules.assistant.graphs.router_graph import (
+    ROLE_ALLOWED_PANELS,
     ROLE_DISPLAY_LABELS,
     EtatRouteur,
     SubgraphDispatcher,
@@ -1944,6 +1945,101 @@ def _build_inline_panel_chat_response(
     return None
 
 
+def _infer_inline_panel_for_message(message: str, role_key: str) -> str | None:
+    """Infère la surface interactive inline à monter dans le chat (bornée au RBAC du rôle)."""
+    allowed = ROLE_ALLOWED_PANELS.get(cast(Any, role_key), frozenset())
+    norm = _normalize_plain(message)
+
+    candidates: list[tuple[str, tuple[str, ...]]] = [
+        (
+            "demande_form",
+            (
+                "nouvelle demande",
+                "creer une demande",
+                "lancer une demande",
+                "formuler une demande",
+                "formulaire de demande",
+                "besoin de recruter",
+            ),
+        ),
+        (
+            "planning_entretiens",
+            (
+                "planning",
+                "mes entretiens",
+                "entretiens planifies",
+                "entretiens assignes",
+                "reprogrammer",
+                "creneaux",
+            ),
+        ),
+        (
+            "demandes_list",
+            (
+                "suivi des demandes",
+                "suivi de mes demandes",
+                "mes demandes",
+                "demandes en attente",
+                "demandes de recrutement",
+                "precisions",
+            ),
+        ),
+        (
+            "audit_timeline",
+            (
+                "journal d'audit",
+                "journal audit",
+                "audit",
+                "historique des decisions",
+            ),
+        ),
+        (
+            "synthese_decision",
+            (
+                "decision finale",
+                "decisions finales",
+                "divergences",
+                "synthese",
+                "co-valider",
+            ),
+        ),
+        (
+            "evaluation_grille",
+            (
+                "grille d'evaluation",
+                "ma grille",
+                "brouillon de grille",
+            ),
+        ),
+        (
+            "candidatures_kanban",
+            (
+                "candidatures",
+                "preselection",
+            ),
+        ),
+        (
+            "strategie_diffusion",
+            (
+                "strategie de canaux",
+                "strategie de diffusion",
+            ),
+        ),
+        (
+            "offre_detail",
+            (
+                "mes offres",
+                "offres actives",
+                "offres en cours",
+            ),
+        ),
+    ]
+    for panel_id, keywords in candidates:
+        if panel_id in allowed and any(kw in norm for kw in keywords):
+            return panel_id
+    return None
+
+
 def _run_executive_copilot_reply(
     session: Session,
     *,
@@ -2006,6 +2102,8 @@ def _run_executive_copilot_reply(
         return None
 
     chosen_panel = requested_panel_id
+    if chosen_panel is None:
+        chosen_panel = _infer_inline_panel_for_message(message, role_key)
     if chosen_panel is None and offre_id is not None:
         chosen_panel = "offre_detail"
     panel_directive = _build_panel_directive(

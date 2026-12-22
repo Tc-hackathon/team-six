@@ -174,11 +174,15 @@ describe('ChatCentricShell', () => {
     fireEvent.keyDown(textarea, { key: 'Enter' });
 
     expect(screen.getByRole('log')).toHaveTextContent('Créer une demande Data Analyst');
+    // Le formulaire interactif de demande s'affiche directement inline dans le chat (Intelligent UI)
     expect(
-      await screen.findByRole('button', {
-        name: /Ajuster et soumettre dans le tiroir Demande/i,
+      await screen.findByRole('region', {
+        name: /Interface interactive : Nouvelle demande/i,
       }),
     ).toBeInTheDocument();
+    expect(
+      screen.queryByRole('button', { name: /Ajuster et soumettre dans le tiroir Demande/i }),
+    ).not.toBeInTheDocument();
 
     fireEvent.click(screen.getByRole('button', { name: 'Nouvelle conversation' }));
     expect(screen.getByRole('heading', { name: 'Bonjour, Nassim' })).toBeInTheDocument();

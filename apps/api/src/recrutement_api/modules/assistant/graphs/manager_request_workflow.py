@@ -525,9 +525,9 @@ def build_a1_grill_me_graph(
 
         if manquants or alertes:
             reply = (
-                "J'ai pré-rempli votre brouillon dans le tiroir Demande (non soumis). "
-                "Avant validation manuelle, voici les points à préciser :\n- "
-                + "\n- ".join(questions)
+                "J'ai pré-rempli votre brouillon directement dans le formulaire ci-dessous "
+                "(non soumis automatiquement). Avant validation manuelle, voici les points à "
+                "préciser :\n- " + "\n- ".join(questions)
             )
             status_val: AssistantStatus = "MISSING_PARAMETER" if manquants else "OK"
             ui_blocks: list[dict[str, Any]] = [
@@ -545,7 +545,7 @@ def build_a1_grill_me_graph(
         else:
             reply = (
                 "Votre demande est complète et cohérente. Vérifiez le brouillon pré-rempli "
-                "dans le tiroir Demande puis cliquez sur Soumettre pour l'envoyer à la DRH."
+                "ci-dessous puis cliquez sur Soumettre pour l'envoyer à la DRH."
             )
             status_val = "OK"
             ui_blocks = [drawer.model_dump(mode="json")]
