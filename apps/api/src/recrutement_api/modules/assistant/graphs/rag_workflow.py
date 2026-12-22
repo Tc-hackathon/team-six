@@ -68,6 +68,7 @@ ALLOWED_RAG_ROLES: frozenset[str] = frozenset(
         "recruteur",
         "evaluateur_interne",
         "evaluateur",
+        "admin",
     }
 )
 

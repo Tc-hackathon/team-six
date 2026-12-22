@@ -40,6 +40,13 @@ export const messageResponseSchema = z.object({
   message: z.string(),
 });
 
+export const adminUserCreatedSchema = userReadSchema.extend({
+  email_sent: z.boolean().default(false),
+  email_error: z.string().nullable().optional(),
+});
+
+export type AdminUserCreated = z.infer<typeof adminUserCreatedSchema>;
+
 export const adminUserListSchema = z.object({
   items: z.array(userReadSchema),
   total: z.number().int(),
@@ -164,8 +171,8 @@ export function createAdminUser(payload: {
   department_id?: number | null;
   password?: string;
   send_invitation_email?: boolean;
-}): Promise<User> {
-  return apiPost('/admin/users', payload, userReadSchema);
+}): Promise<AdminUserCreated> {
+  return apiPost('/admin/users', payload, adminUserCreatedSchema);
 }
 
 export function updateAdminUser(

@@ -1,17 +1,23 @@
-"""Transport SMTP / Mailpit découplé via Protocol (mockable en CI, réel en local/prod)."""
+"""Transport Email découplé via Protocol : Resend API (si RESEND_API_KEY) ou SMTP standard."""
 
 import asyncio
+import logging
 import smtplib
 from email.message import EmailMessage
 from email.utils import formataddr, formatdate, make_msgid
 from typing import Protocol
 
+import httpx
+
 from recrutement_api.core.config import Settings, get_settings
 from recrutement_api.modules.notifications.templates import sanitize_header
 
+logger = logging.getLogger(__name__)
+RESEND_API_URL = "https://api.resend.com/emails"
+
 
 class EmailTransport(Protocol):
-    """Contrat d'envoi SMTP (implémenté par `SmtpEmailTransport` et mocké dans `pytest`)."""
+    """Contrat d'envoi Email (implémenté par Resend, SMTP, et mocké dans `pytest`)."""
 
     def send_email(
         self,
@@ -23,8 +29,60 @@ class EmailTransport(Protocol):
     ) -> None: ...
 
 
+class ResendEmailTransport:
+    """Client HTTP pour l'API Resend (`POST https://api.resend.com/emails`)."""
+
+    def __init__(self, settings: Settings | None = None) -> None:
+        self._settings = settings
+
+    def _resolve_settings(self) -> Settings:
+        return self._settings or get_settings()
+
+    def send_email(
+        self,
+        *,
+        recipient_email: str,
+        subject: str,
+        body_text: str,
+        body_html: str,
+    ) -> None:
+        cfg = self._resolve_settings()
+        api_key = cfg.resend_api_key.strip()
+        if not api_key:
+            raise RuntimeError("RESEND_API_KEY est vide.")
+
+        safe_recipient = sanitize_header(recipient_email, max_length=320)
+        safe_subject = sanitize_header(subject, max_length=255)
+        sender = cfg.resend_from_email.strip() or f"{cfg.smtp_from_name} <onboarding@resend.dev>"
+
+        response = httpx.post(
+            RESEND_API_URL,
+            headers={
+                "Authorization": f"Bearer {api_key}",
+                "Content-Type": "application/json",
+            },
+            json={
+                "from": sender,
+                "to": [safe_recipient],
+                "subject": safe_subject,
+                "html": body_html,
+                "text": body_text,
+            },
+            timeout=max(10.0, cfg.smtp_timeout_seconds),
+        )
+        if response.status_code >= 400:
+            detail = response.text[:300]
+            try:
+                payload = response.json()
+                if isinstance(payload, dict) and isinstance(payload.get("message"), str):
+                    detail = payload["message"]
+            except ValueError:
+                logger.debug("Réponse d'erreur Resend non JSON (HTTP %s).", response.status_code)
+            raise RuntimeError(f"Resend HTTP {response.status_code} : {detail}")
+
+
 class SmtpEmailTransport:
-    """Client SMTP standard (stdlib `smtplib`) compatible Mailpit local et SMTP TLS/SSL prod."""
+    """Client SMTP standard (stdlib `smtplib`) compatible SMTP TLS/SSL prod et local."""
 
     def __init__(self, settings: Settings | None = None) -> None:
         self._settings = settings
@@ -114,9 +172,40 @@ class SmtpEmailTransport:
         )
 
 
-_DEFAULT_EMAIL_TRANSPORT = SmtpEmailTransport()
+class AutoEmailTransport:
+    """Sélectionne automatiquement Resend (si `RESEND_API_KEY` est définie) sinon SMTP."""
+
+    def __init__(self) -> None:
+        self._resend = ResendEmailTransport()
+        self._smtp = SmtpEmailTransport()
+
+    def send_email(
+        self,
+        *,
+        recipient_email: str,
+        subject: str,
+        body_text: str,
+        body_html: str,
+    ) -> None:
+        cfg = get_settings()
+        if cfg.resend_api_key.strip() and cfg.app_env != "test":
+            self._resend.send_email(
+                recipient_email=recipient_email,
+                subject=subject,
+                body_text=body_text,
+                body_html=body_html,
+            )
+            return
+        self._smtp.send_email(
+            recipient_email=recipient_email,
+            subject=subject,
+            body_text=body_text,
+            body_html=body_html,
+        )
+
+
+_DEFAULT_EMAIL_TRANSPORT: EmailTransport = AutoEmailTransport()
 
 
 def get_email_transport() -> EmailTransport:
-    """Retourne le transport SMTP par défaut (surchargeable en test)."""
     return _DEFAULT_EMAIL_TRANSPORT

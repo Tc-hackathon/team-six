@@ -87,7 +87,7 @@ CopiloteStatus = Literal["OK", "FORBIDDEN", "NOT_FOUND", "ERROR"]
 QuestionCategory = Literal["TECHNIQUE", "RAISONNEMENT", "MISE_EN_SITUATION"]
 CopiloteStepStatus = Literal["OK", "RETRY", "STOPPED", "WARNING"]
 
-ALLOWED_COPILOTE_ROLES: frozenset[str] = frozenset({"evaluateur", "evaluateur_interne"})
+ALLOWED_COPILOTE_ROLES: frozenset[str] = frozenset({"evaluateur", "evaluateur_interne", "admin"})
 MIN_QUESTIONS_PER_CRITERION = 3
 MAX_QUESTIONS_PER_CRITERION = 5
 MAX_SCHEMA_RETRIES = 1

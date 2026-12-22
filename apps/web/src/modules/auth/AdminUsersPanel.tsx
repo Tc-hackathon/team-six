@@ -70,8 +70,18 @@ export function AdminUsersPanel() {
   const createUserMutation = useMutation({
     mutationFn: createAdminUser,
     onSuccess: (created) => {
-      setFeedback(`Compte créé pour ${created.prenom} ${created.nom} (${created.email}).`);
-      setErrorMsg(null);
+      if (created.email_sent) {
+        setFeedback(
+          `Compte créé pour ${created.prenom} ${created.nom} (${created.email}) — mot de passe envoyé par email via Resend.`,
+        );
+        setErrorMsg(null);
+      } else if (created.email_error) {
+        setFeedback(`Compte créé pour ${created.prenom} ${created.nom} (${created.email}).`);
+        setErrorMsg(`Email non envoyé : ${created.email_error}`);
+      } else {
+        setFeedback(`Compte créé pour ${created.prenom} ${created.nom} (${created.email}).`);
+        setErrorMsg(null);
+      }
       setEmail('');
       setPrenom('');
       setNom('');
@@ -146,7 +156,7 @@ export function AdminUsersPanel() {
       role,
       department_id: departmentId ? Number(departmentId) : null,
       password: password.trim() ? password : undefined,
-      send_invitation_email: !password.trim(),
+      send_invitation_email: true,
     });
   }
 
@@ -289,7 +299,7 @@ export function AdminUsersPanel() {
             <input
               type="password"
               className="field__input"
-              placeholder="Mot de passe initial (optionnel — sinon email d'invitation)"
+              placeholder="Mot de passe (optionnel — généré automatiquement et envoyé par email)"
               value={password}
               onChange={(e) => {
                 setPassword(e.target.value);

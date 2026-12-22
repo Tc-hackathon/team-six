@@ -93,7 +93,7 @@ from recrutement_api.modules.assistant.tools.adapters import (
 
 MAX_TOOL_CALLS = 8
 A7_RECURSION_LIMIT = 25
-A7_ALLOWED_ROLES: frozenset[str] = frozenset({"evaluateur_interne"})
+A7_ALLOWED_ROLES: frozenset[str] = frozenset({"evaluateur_interne", "admin"})
 A7_READ_ONLY_TOOLS: frozenset[str] = frozenset(
     {"find_evaluators", "get_availability", "get_candidate_constraints"}
 )

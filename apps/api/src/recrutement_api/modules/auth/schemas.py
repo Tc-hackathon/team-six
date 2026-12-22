@@ -170,3 +170,8 @@ class AdminUserListRead(BaseModel):
 class AdminResetPasswordResponse(BaseModel):
     message: str
     email_sent: bool
+
+
+class AdminUserCreatedRead(UserRead):
+    email_sent: bool = False
+    email_error: str | None = None

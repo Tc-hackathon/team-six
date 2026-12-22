@@ -199,6 +199,18 @@ INTENTIONS: dict[InternalRole, tuple[str, ...]] = {
         "rag_documents",
         "synthese_divergences",
     ),
+    "admin": (
+        "rag_documents",
+        "ouvrir_panneau",
+        "grill_me_demande",
+        "redaction_offre",
+        "strategie_canaux",
+        "synthese",
+        "synthese_divergences",
+        "organiser_entretiens",
+        "reprogrammer_entretien",
+        "action_candidature",
+    ),
 }
 
 # Matrice stricte des panneaux latéraux autorisés par rôle (vérifiée en code par `d2`)
@@ -249,6 +261,20 @@ ROLE_ALLOWED_PANELS: dict[InternalRole, frozenset[OpenPanelId]] = {
             "candidatures_kanban",
         }
     ),
+    "admin": frozenset(
+        {
+            "demande_form",
+            "demandes_list",
+            "offre_detail",
+            "candidatures_kanban",
+            "strategie_diffusion",
+            "planning_entretiens",
+            "evaluation_grille",
+            "synthese_decision",
+            "audit_timeline",
+            "document_viewer",
+        }
+    ),
 }
 
 DEFAULT_CLARIFICATION_BY_ROLE: dict[InternalRole, tuple[str, str]] = {
@@ -271,6 +297,10 @@ DEFAULT_CLARIFICATION_BY_ROLE: dict[InternalRole, tuple[str, str]] = {
     "drh": (
         "Ouvrir le panneau demandes / stratégies / décisions / audit",
         "Interroger les documents et dossiers de recrutement (RAG)",
+    ),
+    "admin": (
+        "Interroger les CV et dossiers de recrutement (RAG)",
+        "Ouvrir un espace de gestion (demandes, offres, audit, décisions)",
     ),
 }
 
@@ -454,7 +484,7 @@ def classify_intent_deterministic(
         )
 
     # 2. Intentions par rôle
-    if role == "recruteur":
+    if role in ("recruteur", "admin"):
         if any(
             k in norm
             for k in (

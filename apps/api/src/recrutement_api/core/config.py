@@ -47,6 +47,9 @@ class Settings(BaseSettings):
     smtp_from_email: str = "recrutement@doxa.local"
     smtp_from_name: str = "Doxa Recrutement"
     smtp_timeout_seconds: float = Field(default=5.0, gt=0, le=30)
+    # API Resend (prioritaire sur SMTP dès que RESEND_API_KEY est renseignée)
+    resend_api_key: str = ""
+    resend_from_email: str = "Doxa Recrutement <onboarding@resend.dev>"
     app_public_base_url: str = "http://localhost:5173"
 
     # CORS (liste d'origines séparées par des virgules ; wildcard interdit avec credentials)
