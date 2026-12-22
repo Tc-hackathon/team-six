@@ -33,6 +33,8 @@ class Settings(BaseSettings):
     jwt_refresh_token_expire_days: int = Field(default=7, gt=0, le=30)
     cookie_secure: bool = True
     rate_limit_enabled: bool = True
+    # Position de l'IP client dans X-Forwarded-For en partant de la droite (1 = nginx, 2 = Fly.io)
+    trusted_proxy_hops: int = Field(default=1, ge=1, le=10)
 
     # Stockage sécurisé des documents (BE-07 & pipeline RAG AI-02, local ou RustFS S3)
     document_storage_dir: str = ""

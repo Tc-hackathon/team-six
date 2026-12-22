@@ -48,6 +48,7 @@ python -c "import secrets; print(secrets.token_urlsafe(24))"
 | `JWT_ACCESS_TOKEN_EXPIRE_MINUTES` | Durée de vie du JWT d'accès en minutes (max 60) | `15` |
 | `JWT_REFRESH_TOKEN_EXPIRE_DAYS` | Durée de vie du refresh token (cookie `HttpOnly`) en jours (max 30) | `7` |
 | `COOKIE_SECURE` | Drapeau `Secure` sur le cookie `refresh_token` | `true` |
+| `TRUSTED_PROXY_HOPS` | Position de l'IP client dans `X-Forwarded-For` en partant de la droite, pour le rate limiting (`1` derrière nginx, `2` sur Fly.io en direct) | `1` |
 | `DEMO_MODE` | Active `/api/auth/demo-login` et `/api/auth/demo-personas` pour la démo jury (refusé en production) | `false` (`true` uniquement en démo locale) |
 | `CORS_ORIGINS` | Liste d'origines CORS autorisées (séparées par des virgules, `*` interdit) | `http://localhost:5173` |
 | `DOCUMENT_STORAGE_DIR` | Répertoire privé de stockage des CV/pièces (hors dossier public, noms UUID ; utilisé par BE-07 et le pipeline d'ingestion RAG AI-02) | vide (`<racine>/var/documents` par défaut) |

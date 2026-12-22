@@ -47,12 +47,12 @@ def reset_rate_limits() -> None:
     _LIMITER.reset()
 
 
-def _extract_client_ip(request: Request) -> str:
-    forwarded = request.headers.get("x-forwarded-for", "").strip()
-    if forwarded:
-        first_hop = forwarded.split(",", 1)[0].strip()
-        if first_hop:
-            return first_hop
+def _extract_client_ip(request: Request, trusted_proxy_hops: int) -> str:
+    """Lit l'IP client depuis la droite : la gauche de X-Forwarded-For est falsifiable."""
+    forwarded = ",".join(request.headers.getlist("x-forwarded-for"))
+    hops = [hop.strip() for hop in forwarded.split(",") if hop.strip()]
+    if hops:
+        return hops[-min(trusted_proxy_hops, len(hops))]
     if request.client and request.client.host:
         return request.client.host
     return "unknown"
@@ -72,7 +72,7 @@ def rate_limit(
     ) -> None:
         if settings.app_env == "test" or not settings.rate_limit_enabled:
             return
-        client_ip = _extract_client_ip(request)
+        client_ip = _extract_client_ip(request, settings.trusted_proxy_hops)
         retry_after = _LIMITER.check(
             scope,
             client_ip,
