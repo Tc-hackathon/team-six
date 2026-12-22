@@ -1,9 +1,13 @@
-"""Logique métier d'authentification (argon2id, JWT, rotation refresh, mode démo)."""
+"""Logique métier d'authentification production (argon2id, JWT, refresh, reset MDP & admin)."""
 
+import html
+import logging
+import secrets
 from collections.abc import Sequence
 from datetime import UTC, datetime, timedelta
 
 from fastapi import status
+from sqlalchemy import func, or_
 from sqlmodel import Session, col, select
 
 from recrutement_api.core.config import Settings
@@ -16,18 +20,25 @@ from recrutement_api.core.security import (
     verify_dummy_password,
     verify_password,
 )
-from recrutement_api.modules.auth.demo_personas import (
-    DEMO_PERSONAS,
-    DEMO_PERSONAS_BY_EMAIL,
-    DemoPersonaKey,
+from recrutement_api.modules.auth.models import (
+    PasswordResetToken,
+    RefreshToken,
+    User,
+    UserRole,
+    utcnow,
 )
-from recrutement_api.modules.auth.models import RefreshToken, User, UserRole, utcnow
 from recrutement_api.modules.auth.schemas import (
+    AdminResetPasswordResponse,
+    AdminUserCreate,
+    AdminUserListRead,
+    AdminUserUpdate,
     AuthenticatedUser,
-    DemoPersonaRead,
     UserRead,
     UserSummary,
 )
+
+logger = logging.getLogger(__name__)
+PASSWORD_RESET_EXPIRE_MINUTES = 30
 
 
 class AuthError(Exception):
@@ -56,21 +67,39 @@ class InvalidRefreshTokenError(AuthError):
         )
 
 
-class DemoModeDisabledError(AuthError):
+class InvalidResetTokenError(AuthError):
     def __init__(self) -> None:
         super().__init__(
-            "Le mode démo est désactivé sur cet environnement.",
-            code="DEMO_MODE_DISABLED",
-            status_code=status.HTTP_403_FORBIDDEN,
+            "Lien de réinitialisation invalide ou expiré.",
+            code="INVALID_RESET_TOKEN",
+            status_code=status.HTTP_400_BAD_REQUEST,
         )
 
 
-class DemoPersonaNotFoundError(AuthError):
-    def __init__(self, message: str = "Persona de démo introuvable.") -> None:
+class UserConflictError(AuthError):
+    def __init__(self, message: str = "Un compte existe déjà avec cette adresse email.") -> None:
         super().__init__(
             message,
-            code="DEMO_PERSONA_NOT_FOUND",
+            code="USER_EMAIL_CONFLICT",
+            status_code=status.HTTP_409_CONFLICT,
+        )
+
+
+class UserNotFoundError(AuthError):
+    def __init__(self, user_id: int) -> None:
+        super().__init__(
+            f"Utilisateur #{user_id} introuvable.",
+            code="USER_NOT_FOUND",
             status_code=status.HTTP_404_NOT_FOUND,
+        )
+
+
+class AdminForbiddenError(AuthError):
+    def __init__(self, message: str) -> None:
+        super().__init__(
+            message,
+            code="ADMIN_FORBIDDEN",
+            status_code=status.HTTP_403_FORBIDDEN,
         )
 
 
@@ -125,6 +154,34 @@ def get_active_user(session: Session, user_id: int) -> User | None:
     if user is None or not user.actif:
         return None
     return user
+
+
+def get_or_create_candidate_user(
+    session: Session,
+    *,
+    email: str,
+    nom: str,
+    prenom: str,
+) -> UserSummary:
+    """Service public utilisé lors d'une candidature pour associer un compte candidat."""
+    normalized = normalize_email(email)
+    existing = session.exec(select(User).where(User.email == normalized)).first()
+    if existing is not None:
+        return to_user_summary(existing)
+
+    # Mot de passe aléatoire fort non communiqué ; le candidat peut l'activer par reset-password.
+    user = User(
+        email=normalized,
+        nom=nom.strip(),
+        prenom=prenom.strip(),
+        role=UserRole.CANDIDAT.value,
+        department_id=None,
+        password_hash=hash_password(secrets.token_urlsafe(32)),
+        actif=True,
+    )
+    session.add(user)
+    session.flush()
+    return to_user_summary(user)
 
 
 def list_active_users_by_ids(
@@ -246,7 +303,6 @@ def rotate_refresh_token(
         raise InvalidRefreshTokenError()
 
     if stored.revoked_at is not None:
-        # Réutilisation d'un refresh token déjà révoqué : compromission potentielle.
         _revoke_all_user_tokens(session, stored.user_id, now)
         session.commit()
         raise InvalidRefreshTokenError()
@@ -297,43 +353,301 @@ def revoke_refresh_token(session: Session, raw_refresh_token: str | None) -> Non
         session.commit()
 
 
-def list_demo_personas(settings: Settings) -> list[DemoPersonaRead]:
-    if not settings.demo_mode:
-        raise DemoModeDisabledError()
-    return [
-        DemoPersonaRead(
-            key=spec.key,
-            email=spec.email,
-            role=spec.role,
-            label=spec.label,
-        )
-        for spec in DEMO_PERSONAS.values()
-    ]
-
-
-def authenticate_demo_persona(
+def change_user_password(
     session: Session,
     *,
-    persona: DemoPersonaKey | None,
-    email: str | None,
+    user_id: int,
+    current_password: str,
+    new_password: str,
+) -> None:
+    user = get_active_user(session, user_id)
+    if user is None or not verify_password(current_password, user.password_hash):
+        raise InvalidCredentialsError()
+
+    now = utcnow()
+    user.password_hash = hash_password(new_password)
+    session.add(user)
+    _revoke_all_user_tokens(session, user_id, now)
+    session.commit()
+
+
+def _send_password_reset_email(
+    *,
+    recipient_email: str,
+    prenom: str,
+    raw_token: str,
     settings: Settings,
-) -> User:
-    if not settings.demo_mode:
-        raise DemoModeDisabledError()
+    is_invitation: bool = False,
+) -> bool:
+    """Envoie l'email de réinitialisation ou d'activation de compte via le transport SMTP."""
+    from recrutement_api.modules.notifications.transport import get_email_transport
 
-    if persona is not None:
-        spec = DEMO_PERSONAS.get(persona)
-    elif email is not None:
-        spec = DEMO_PERSONAS_BY_EMAIL.get(normalize_email(email))
-    else:
-        spec = None
+    base_url = settings.app_public_base_url.rstrip("/")
+    reset_url = f"{base_url}/reset-password/{raw_token}"
+    safe_name = html.escape(prenom or "Utilisateur")
+    safe_url = html.escape(reset_url)
 
-    if spec is None:
-        raise DemoPersonaNotFoundError()
-
-    user = session.exec(select(User).where(User.email == spec.email)).first()
-    if user is None or not user.actif or user.role != spec.role.value:
-        raise DemoPersonaNotFoundError(
-            "Le compte de démo demandé n'est pas initialisé ou ne correspond pas au rôle attendu."
+    if is_invitation:
+        subject = "Bienvenue sur Doxa Recrutement — Activez votre compte"
+        body_text = (
+            f"Bonjour {prenom},\n\n"
+            "Votre compte Doxa Recrutement a été créé.\n"
+            "Définissez votre mot de passe via ce lien "
+            f"(valide {PASSWORD_RESET_EXPIRE_MINUTES} min) :\n"
+            f"{reset_url}\n\n"
+            "Si vous n'êtes pas à l'origine de cette demande, ignorez ce message.\n"
         )
-    return user
+        body_html = (
+            f"<p>Bonjour {safe_name},</p>"
+            "<p>Votre compte <strong>Doxa Recrutement</strong> a été créé.</p>"
+            f'<p><a href="{safe_url}">Définir mon mot de passe</a> '
+            f"(lien valide {PASSWORD_RESET_EXPIRE_MINUTES} minutes).</p>"
+        )
+    else:
+        subject = "Doxa Recrutement — Réinitialisation de votre mot de passe"
+        body_text = (
+            f"Bonjour {prenom},\n\n"
+            "Une réinitialisation de votre mot de passe a été demandée.\n"
+            f"Utilisez ce lien sécurisé (valide {PASSWORD_RESET_EXPIRE_MINUTES} min) :\n"
+            f"{reset_url}\n\n"
+            "Si vous n'êtes pas à l'origine de cette demande, ignorez simplement cet email.\n"
+        )
+        body_html = (
+            f"<p>Bonjour {safe_name},</p>"
+            "<p>Une réinitialisation de votre mot de passe Doxa Recrutement a été demandée.</p>"
+            f'<p><a href="{safe_url}">Réinitialiser mon mot de passe</a> '
+            f"(lien valide {PASSWORD_RESET_EXPIRE_MINUTES} minutes).</p>"
+        )
+
+    try:
+        get_email_transport().send_email(
+            recipient_email=recipient_email,
+            subject=subject,
+            body_text=body_text,
+            body_html=body_html,
+        )
+        return True
+    except Exception:
+        logger.warning(
+            "Échec d'envoi SMTP pour l'email de réinitialisation de %s",
+            recipient_email,
+            exc_info=True,
+        )
+        return False
+
+
+def _issue_password_reset_token(
+    session: Session,
+    *,
+    user: User,
+    settings: Settings,
+    is_invitation: bool = False,
+) -> bool:
+    now = utcnow()
+    user_id = _require_user_id(user.id)
+    raw_token, token_hash = generate_refresh_token()
+    expires_at = now + timedelta(minutes=PASSWORD_RESET_EXPIRE_MINUTES)
+    session.add(
+        PasswordResetToken(
+            user_id=user_id,
+            token_hash=token_hash,
+            expires_at=expires_at,
+            created_at=now,
+        )
+    )
+    session.commit()
+    return _send_password_reset_email(
+        recipient_email=user.email,
+        prenom=user.prenom,
+        raw_token=raw_token,
+        settings=settings,
+        is_invitation=is_invitation,
+    )
+
+
+def request_password_reset(session: Session, *, email: str, settings: Settings) -> None:
+    """Ne révèle jamais si l'adresse email existe en base (anti-énumération)."""
+    normalized = normalize_email(email)
+    user = session.exec(select(User).where(User.email == normalized)).first()
+    if user is None or not user.actif:
+        return
+    _issue_password_reset_token(session, user=user, settings=settings, is_invitation=False)
+
+
+def confirm_password_reset(session: Session, *, raw_token: str, new_password: str) -> None:
+    token_hash = hash_refresh_token(raw_token.strip())
+    now = utcnow()
+    stored = session.exec(
+        select(PasswordResetToken)
+        .where(PasswordResetToken.token_hash == token_hash)
+        .with_for_update()
+    ).first()
+    if stored is None or stored.used_at is not None or _ensure_utc(stored.expires_at) <= now:
+        raise InvalidResetTokenError()
+
+    user = get_active_user(session, stored.user_id)
+    if user is None:
+        raise InvalidResetTokenError()
+
+    stored.used_at = now
+    user.password_hash = hash_password(new_password)
+    session.add(stored)
+    session.add(user)
+    _revoke_all_user_tokens(session, stored.user_id, now)
+    session.commit()
+
+
+# ---------------------------------------------------------------------------
+# Administration des comptes (Admin / DRH)
+# ---------------------------------------------------------------------------
+
+
+def list_users_admin(
+    session: Session,
+    *,
+    q: str | None = None,
+    role: UserRole | None = None,
+    actif: bool | None = None,
+    department_id: int | None = None,
+    limit: int = 50,
+    offset: int = 0,
+) -> AdminUserListRead:
+    stmt = select(User)
+    count_stmt = select(func.count()).select_from(User)
+
+    if q and q.strip():
+        pattern = f"%{q.strip()}%"
+        cond = or_(
+            col(User.email).ilike(pattern),
+            col(User.nom).ilike(pattern),
+            col(User.prenom).ilike(pattern),
+        )
+        stmt = stmt.where(cond)
+        count_stmt = count_stmt.where(cond)
+    if role is not None:
+        stmt = stmt.where(User.role == role.value)
+        count_stmt = count_stmt.where(User.role == role.value)
+    if actif is not None:
+        stmt = stmt.where(col(User.actif).is_(actif))
+        count_stmt = count_stmt.where(col(User.actif).is_(actif))
+    if department_id is not None:
+        stmt = stmt.where(User.department_id == department_id)
+        count_stmt = count_stmt.where(User.department_id == department_id)
+
+    total = int(session.exec(count_stmt).one())
+    rows = session.exec(
+        stmt.order_by(col(User.created_at).desc(), col(User.id).desc()).limit(limit).offset(offset)
+    ).all()
+    return AdminUserListRead(
+        items=[to_user_read(u) for u in rows],
+        total=total,
+        limit=limit,
+        offset=offset,
+    )
+
+
+def create_user_admin(
+    session: Session,
+    *,
+    actor: AuthenticatedUser,
+    payload: AdminUserCreate,
+    settings: Settings,
+) -> UserRead:
+    if payload.role == UserRole.ADMIN and actor.role != UserRole.ADMIN:
+        raise AdminForbiddenError("Seul un administrateur peut créer un compte administrateur.")
+
+    normalized = normalize_email(payload.email)
+    if session.exec(select(User).where(User.email == normalized)).first() is not None:
+        raise UserConflictError()
+
+    raw_password = payload.password or secrets.token_urlsafe(24)
+    user = User(
+        email=normalized,
+        nom=payload.nom.strip(),
+        prenom=payload.prenom.strip(),
+        role=payload.role.value,
+        department_id=payload.department_id,
+        password_hash=hash_password(raw_password),
+        actif=True,
+    )
+    session.add(user)
+    session.commit()
+    session.refresh(user)
+
+    if payload.send_invitation_email and payload.password is None:
+        _issue_password_reset_token(session, user=user, settings=settings, is_invitation=True)
+
+    return to_user_read(user)
+
+
+def update_user_admin(
+    session: Session,
+    *,
+    actor: AuthenticatedUser,
+    user_id: int,
+    payload: AdminUserUpdate,
+) -> UserRead:
+    user = session.get(User, user_id)
+    if user is None:
+        raise UserNotFoundError(user_id)
+
+    if (
+        user.role == UserRole.ADMIN.value or payload.role == UserRole.ADMIN
+    ) and actor.role != UserRole.ADMIN:
+        raise AdminForbiddenError("Seul un administrateur peut modifier un compte administrateur.")
+
+    if user_id == actor.id:
+        if payload.actif is False:
+            raise AdminForbiddenError("Vous ne pouvez pas désactiver votre propre compte.")
+        if payload.role is not None and payload.role != actor.role:
+            raise AdminForbiddenError("Vous ne pouvez pas modifier votre propre rôle.")
+
+    if payload.nom is not None:
+        user.nom = payload.nom.strip()
+    if payload.prenom is not None:
+        user.prenom = payload.prenom.strip()
+    if payload.role is not None:
+        user.role = payload.role.value
+    if payload.clear_department:
+        user.department_id = None
+    elif payload.department_id is not None:
+        user.department_id = payload.department_id
+    if payload.actif is not None:
+        user.actif = payload.actif
+        if not payload.actif:
+            _revoke_all_user_tokens(session, user_id, utcnow())
+
+    session.add(user)
+    session.commit()
+    session.refresh(user)
+    return to_user_read(user)
+
+
+def admin_trigger_password_reset(
+    session: Session,
+    *,
+    actor: AuthenticatedUser,
+    user_id: int,
+    settings: Settings,
+) -> AdminResetPasswordResponse:
+    user = session.get(User, user_id)
+    if user is None:
+        raise UserNotFoundError(user_id)
+    if user.role == UserRole.ADMIN.value and actor.role != UserRole.ADMIN:
+        raise AdminForbiddenError(
+            "Seul un administrateur peut réinitialiser le mot de passe d'un administrateur."
+        )
+    email_sent = _issue_password_reset_token(
+        session,
+        user=user,
+        settings=settings,
+        is_invitation=False,
+    )
+    return AdminResetPasswordResponse(
+        message=(
+            "Un lien de réinitialisation a été envoyé à l'utilisateur."
+            if email_sent
+            else "Jeton créé mais l'envoi SMTP a échoué (vérifiez la configuration SMTP)."
+        ),
+        email_sent=email_sent,
+    )

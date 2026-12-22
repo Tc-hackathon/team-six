@@ -1,7 +1,6 @@
-import { useQuery } from '@tanstack/react-query';
 import { z } from 'zod';
 
-import { apiGet, apiPost, apiPostNoContent } from '@/shared/api/http';
+import { apiGet, apiPatch, apiPost, apiPostNoContent, apiPut } from '@/shared/api/http';
 
 export const userRoleSchema = z.enum([
   'manager',
@@ -37,27 +36,48 @@ export const tokenResponseSchema = z.object({
 
 export type TokenResponse = z.infer<typeof tokenResponseSchema>;
 
-export const demoPersonaKeySchema = z.enum([
-  'nassim',
-  'samira',
-  'ines',
-  'evaluateur_interne',
-  'mehdi',
-  'sarah',
-]);
-
-export type DemoPersonaKey = z.infer<typeof demoPersonaKeySchema>;
-
-export const demoPersonaReadSchema = z.object({
-  key: demoPersonaKeySchema,
-  email: z.string(),
-  role: userRoleSchema,
-  label: z.string(),
+export const messageResponseSchema = z.object({
+  message: z.string(),
 });
 
-export type DemoPersona = z.infer<typeof demoPersonaReadSchema>;
+export const adminUserListSchema = z.object({
+  items: z.array(userReadSchema),
+  total: z.number().int(),
+  limit: z.number().int(),
+  offset: z.number().int(),
+});
 
-export const demoPersonasListSchema = z.array(demoPersonaReadSchema);
+export type AdminUserList = z.infer<typeof adminUserListSchema>;
+
+export const adminResetPasswordResponseSchema = z.object({
+  message: z.string(),
+  email_sent: z.boolean(),
+});
+
+export const departmentReadSchema = z.object({
+  id: z.number().int(),
+  nom: z.string(),
+  langues_defaut: z.array(z.string()),
+  criteres_defaut: z.array(z.record(z.string(), z.unknown())),
+  created_at: z.string(),
+});
+
+export type DepartmentItem = z.infer<typeof departmentReadSchema>;
+
+export const departmentListSchema = z.object({
+  items: z.array(departmentReadSchema),
+  total: z.number().int(),
+  limit: z.number().int(),
+  offset: z.number().int(),
+});
+
+export const competenceReadSchema = z.object({
+  id: z.number().int(),
+  libelle: z.string(),
+  categorie: z.string().nullable(),
+});
+
+export type CompetenceItem = z.infer<typeof competenceReadSchema>;
 
 export const ROLE_LABELS: Readonly<Record<UserRole, string>> = {
   manager: 'Manager',
@@ -68,46 +88,6 @@ export const ROLE_LABELS: Readonly<Record<UserRole, string>> = {
   candidat: 'Candidat',
   admin: 'Administrateur',
 };
-
-/** Liste statique de secours pour le rendu si /api/auth/demo-personas n'est pas joignable avant login. */
-export const FALLBACK_DEMO_PERSONAS: readonly DemoPersona[] = [
-  {
-    key: 'nassim',
-    email: 'nassim@doxa.dz',
-    role: 'manager',
-    label: 'Nassim — Responsable Commercial',
-  },
-  {
-    key: 'samira',
-    email: 'samira@doxa.dz',
-    role: 'drh',
-    label: 'Samira — Directrice RH',
-  },
-  {
-    key: 'ines',
-    email: 'ines@doxa.dz',
-    role: 'recruteur',
-    label: 'Inès — Recruteuse interne',
-  },
-  {
-    key: 'evaluateur_interne',
-    email: 'eval.interne@doxa.dz',
-    role: 'evaluateur_interne',
-    label: 'Évaluateur interne — Coordinateur',
-  },
-  {
-    key: 'mehdi',
-    email: 'mehdi@doxa.dz',
-    role: 'evaluateur',
-    label: 'Mehdi — Évaluateur opérationnel',
-  },
-  {
-    key: 'sarah',
-    email: 'sarah@example.com',
-    role: 'candidat',
-    label: 'Sarah — Candidate',
-  },
-];
 
 export function loginWithPassword(email: string, password: string): Promise<TokenResponse> {
   return apiPost(
@@ -137,27 +117,102 @@ export function fetchCurrentUser(signal?: AbortSignal): Promise<User> {
   return apiGet('/auth/me', userReadSchema, { signal });
 }
 
-export function fetchDemoPersonas(signal?: AbortSignal): Promise<DemoPersona[]> {
-  return apiGet('/auth/demo-personas', demoPersonasListSchema, {
-    skipAuth: true,
-    skipRefresh: true,
-    signal,
-  });
+export function changePassword(currentPassword: string, newPassword: string) {
+  return apiPost(
+    '/auth/change-password',
+    { current_password: currentPassword, new_password: newPassword },
+    messageResponseSchema,
+  );
 }
 
-export function loginWithDemoPersona(persona: DemoPersonaKey): Promise<TokenResponse> {
-  return apiPost('/auth/demo-login', { persona }, tokenResponseSchema, {
-    skipAuth: true,
-    skipRefresh: true,
-  });
+export function requestPasswordReset(email: string) {
+  return apiPost(
+    '/auth/forgot-password',
+    { email: email.trim().toLowerCase() },
+    messageResponseSchema,
+    { skipAuth: true, skipRefresh: true },
+  );
 }
 
-export function useDemoPersonas(enabled: boolean) {
-  return useQuery({
-    queryKey: ['auth', 'demo-personas'],
-    queryFn: ({ signal }) => fetchDemoPersonas(signal),
-    enabled,
-    staleTime: 5 * 60_000,
-    retry: false,
-  });
+export function confirmPasswordReset(token: string, newPassword: string) {
+  return apiPost(
+    '/auth/reset-password',
+    { token: token.trim(), new_password: newPassword },
+    messageResponseSchema,
+    { skipAuth: true, skipRefresh: true },
+  );
+}
+
+export function listAdminUsers(
+  params?: { q?: string; role?: UserRole | ''; actif?: boolean },
+  signal?: AbortSignal,
+): Promise<AdminUserList> {
+  const search = new URLSearchParams();
+  if (params?.q?.trim()) search.set('q', params.q.trim());
+  if (params?.role) search.set('role', params.role);
+  if (params?.actif !== undefined) search.set('actif', String(params.actif));
+  search.set('limit', '100');
+  const qs = search.toString();
+  return apiGet(`/admin/users${qs ? `?${qs}` : ''}`, adminUserListSchema, { signal });
+}
+
+export function createAdminUser(payload: {
+  email: string;
+  nom: string;
+  prenom: string;
+  role: UserRole;
+  department_id?: number | null;
+  password?: string;
+  send_invitation_email?: boolean;
+}): Promise<User> {
+  return apiPost('/admin/users', payload, userReadSchema);
+}
+
+export function updateAdminUser(
+  userId: number,
+  payload: {
+    nom?: string;
+    prenom?: string;
+    role?: UserRole;
+    department_id?: number | null;
+    clear_department?: boolean;
+    actif?: boolean;
+  },
+): Promise<User> {
+  return apiPatch(`/admin/users/${String(userId)}`, payload, userReadSchema);
+}
+
+export function triggerAdminPasswordReset(userId: number) {
+  return apiPost(
+    `/admin/users/${String(userId)}/reset-password`,
+    undefined,
+    adminResetPasswordResponseSchema,
+  );
+}
+
+export function listDepartmentsAdmin(signal?: AbortSignal) {
+  return apiGet('/organisation/departments?limit=100', departmentListSchema, { signal });
+}
+
+export function createDepartmentAdmin(payload: { nom: string; langues_defaut: string[] }) {
+  return apiPost('/organisation/departments', payload, departmentReadSchema);
+}
+
+export function listCompetencesAdmin(signal?: AbortSignal) {
+  return apiGet('/organisation/competences', z.array(competenceReadSchema), { signal });
+}
+
+export function createCompetenceAdmin(payload: { libelle: string; categorie?: string | null }) {
+  return apiPost('/organisation/competences', payload, competenceReadSchema);
+}
+
+export function updateEvaluatorCompetences(
+  userId: number,
+  competences: Array<{ competence_id: number; niveau: number }>,
+) {
+  return apiPut(
+    `/organisation/evaluateurs/${String(userId)}/competences`,
+    { competences },
+    z.array(z.unknown()),
+  );
 }

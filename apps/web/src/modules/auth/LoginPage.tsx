@@ -1,20 +1,13 @@
 import { type SubmitEvent, useId, useState } from 'react';
-import { useNavigate } from 'react-router';
+import { Link, useNavigate } from 'react-router';
 
 import { ApiError } from '@/shared/api/http';
-import { getMailpitUrl } from '@/shared/config/env';
-import { ArrowRightIcon, BrandMarkIcon, ExternalLinkIcon, MailIcon } from '@/shared/ui/Icons';
+import { ArrowRightIcon, BrandMarkIcon, BriefcaseIcon } from '@/shared/ui/Icons';
 
-import { type DemoPersona, FALLBACK_DEMO_PERSONAS, ROLE_LABELS, useDemoPersonas } from './api';
 import { useAuth } from './authContext';
 
-function getInitials(label: string): string {
-  const firstToken = label.split(/\s+/)[0] ?? 'D';
-  return firstToken.slice(0, 2).toUpperCase();
-}
-
 export function LoginPage() {
-  const { login, switchDemoPersona, isDemoMode, isSwitchingPersona } = useAuth();
+  const { login } = useAuth();
   const navigate = useNavigate();
   const emailId = useId();
   const passwordId = useId();
@@ -24,10 +17,6 @@ export function LoginPage() {
   const [password, setPassword] = useState('');
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
-
-  const { data: apiPersonas } = useDemoPersonas(isDemoMode);
-  const personas: readonly DemoPersona[] = apiPersonas ?? FALLBACK_DEMO_PERSONAS;
-  const mailpitUrl = getMailpitUrl();
 
   async function handleSubmit(event: SubmitEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -47,26 +36,12 @@ export function LoginPage() {
       const message =
         error instanceof ApiError
           ? error.detail
-          : 'Connexion impossible. Vérifiez que l’API est démarrée.';
+          : 'Connexion impossible. Vérifiez votre connexion et réessayez.';
       setErrorMessage(message);
     } finally {
       setIsSubmitting(false);
     }
   }
-
-  async function handleDemoLogin(persona: DemoPersona) {
-    setErrorMessage(null);
-    try {
-      const user = await switchDemoPersona(persona.key);
-      void navigate(user.role === 'candidat' ? '/candidat' : '/', { replace: true });
-    } catch (error) {
-      const message =
-        error instanceof ApiError ? error.detail : 'Connexion au persona de démo impossible.';
-      setErrorMessage(message);
-    }
-  }
-
-  const busy = isSubmitting || isSwitchingPersona;
 
   return (
     <main className="login-page">
@@ -81,7 +56,7 @@ export function LoginPage() {
         <div className="login-heading">
           <h1 className="login-heading__title">Votre espace de recrutement augmenté</h1>
           <p className="login-heading__subtitle">
-            Connectez-vous pour retrouver vos conversations, vos dossiers et vos espaces métier.
+            Connectez-vous avec votre compte professionnel pour accéder à vos recrutements.
           </p>
         </div>
 
@@ -102,21 +77,29 @@ export function LoginPage() {
               type="email"
               name="email"
               autoComplete="email"
-              placeholder="prenom@doxa.dz"
+              placeholder="prenom.nom@entreprise.com"
               className="field__input"
               value={email}
               onChange={(event) => {
                 setEmail(event.target.value);
               }}
-              disabled={busy}
+              disabled={isSubmitting}
               required
             />
           </div>
 
           <div className="field">
-            <label htmlFor={passwordId} className="field__label">
-              Mot de passe
-            </label>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+              <label htmlFor={passwordId} className="field__label">
+                Mot de passe
+              </label>
+              <Link
+                to="/forgot-password"
+                style={{ fontSize: '0.82rem', color: 'var(--accent)', textDecoration: 'none' }}
+              >
+                Mot de passe oublié ?
+              </Link>
+            </div>
             <input
               id={passwordId}
               type="password"
@@ -128,7 +111,7 @@ export function LoginPage() {
               onChange={(event) => {
                 setPassword(event.target.value);
               }}
-              disabled={busy}
+              disabled={isSubmitting}
               required
             />
           </div>
@@ -139,50 +122,30 @@ export function LoginPage() {
             </p>
           ) : null}
 
-          <button type="submit" className="btn btn--primary btn--full" disabled={busy}>
+          <button type="submit" className="btn btn--primary btn--full" disabled={isSubmitting}>
             <span>{isSubmitting ? 'Connexion en cours…' : 'Se connecter'}</span>
             <ArrowRightIcon size={15} />
           </button>
         </form>
 
-        {isDemoMode ? (
-          <section className="login-demo" aria-label="Accès rapide mode démonstration">
-            <div className="login-demo__divider">
-              <span>Accès rapide · Démo</span>
-            </div>
-            <div className="login-demo__grid">
-              {personas.map((persona) => (
-                <button
-                  key={persona.key}
-                  type="button"
-                  className="login-demo__btn"
-                  disabled={busy}
-                  onClick={() => {
-                    void handleDemoLogin(persona);
-                  }}
-                >
-                  <span className="login-demo__avatar" aria-hidden="true">
-                    {getInitials(persona.label)}
-                  </span>
-                  <span className="login-demo__text">
-                    <span className="login-demo__name">{persona.label.split('—')[0]?.trim()}</span>
-                    <span className="login-demo__role">{ROLE_LABELS[persona.role]}</span>
-                  </span>
-                </button>
-              ))}
-            </div>
-            <a
-              href={mailpitUrl}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="login-demo__mailpit"
-            >
-              <MailIcon size={13} />
-              <span>Mailpit — boîte de réception locale</span>
-              <ExternalLinkIcon size={12} />
-            </a>
-          </section>
-        ) : null}
+        <div
+          style={{
+            marginTop: '1.25rem',
+            paddingTop: '1rem',
+            borderTop: '1px solid var(--border-subtle)',
+            display: 'flex',
+            justifyContent: 'center',
+          }}
+        >
+          <Link
+            to="/carrieres"
+            className="btn btn--ghost btn--sm"
+            style={{ textDecoration: 'none', gap: '0.45rem' }}
+          >
+            <BriefcaseIcon size={14} />
+            <span>Consulter nos offres d&apos;emploi ouvertes</span>
+          </Link>
+        </div>
       </div>
     </main>
   );

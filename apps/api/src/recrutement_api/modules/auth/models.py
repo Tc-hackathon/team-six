@@ -1,4 +1,4 @@
-"""Modèles SQLModel du module auth : utilisateurs et jetons de rafraîchissement."""
+"""Modèles SQLModel du module auth : utilisateurs, refresh tokens et réinitialisation MDP."""
 
 from datetime import UTC, datetime
 from enum import StrEnum
@@ -45,7 +45,14 @@ INTERNAL_ROLES: frozenset[UserRole] = frozenset(
 EVALUATOR_ROLES: frozenset[UserRole] = frozenset({UserRole.EVALUATEUR, UserRole.EVALUATEUR_INTERNE})
 
 ASSISTANT_ALLOWED_ROLES: frozenset[UserRole] = frozenset(
-    {UserRole.RECRUTEUR, UserRole.EVALUATEUR_INTERNE, UserRole.EVALUATEUR}
+    {
+        UserRole.MANAGER,
+        UserRole.DRH,
+        UserRole.RECRUTEUR,
+        UserRole.EVALUATEUR_INTERNE,
+        UserRole.EVALUATEUR,
+        UserRole.ADMIN,
+    }
 )
 
 
@@ -125,6 +132,39 @@ class RefreshToken(SQLModel, table=True):
         sa_column=Column(DateTime(timezone=True), nullable=False, index=True),
     )
     revoked_at: datetime | None = Field(
+        default=None,
+        sa_column=Column(DateTime(timezone=True), nullable=True),
+    )
+    created_at: datetime = Field(
+        default_factory=utcnow,
+        sa_column=Column(DateTime(timezone=True), nullable=False, server_default=func.now()),
+    )
+
+
+class PasswordResetToken(SQLModel, table=True):
+    """Jeton à usage unique (SHA-256, 30 min) pour réinitialisation ou activation de compte."""
+
+    __tablename__ = "password_reset_tokens"
+
+    id: int | None = Field(
+        default=None,
+        sa_column=Column(BigInteger, primary_key=True, autoincrement=True),
+    )
+    user_id: int = Field(
+        sa_column=Column(
+            BigInteger,
+            ForeignKey("users.id", ondelete="CASCADE"),
+            nullable=False,
+            index=True,
+        ),
+    )
+    token_hash: str = Field(
+        sa_column=Column(String(64), nullable=False, unique=True, index=True),
+    )
+    expires_at: datetime = Field(
+        sa_column=Column(DateTime(timezone=True), nullable=False, index=True),
+    )
+    used_at: datetime | None = Field(
         default=None,
         sa_column=Column(DateTime(timezone=True), nullable=True),
     )

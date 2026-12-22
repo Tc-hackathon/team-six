@@ -43,12 +43,11 @@ from recrutement_api.modules.organisation.models import (
 TEST_DB_URL = "postgresql+psycopg://ci:ci@127.0.0.1:5432/ci"
 
 
-def _make_settings(*, demo_mode: bool = False) -> Settings:
+def _make_settings() -> Settings:
     return Settings(
         app_env="test",
         database_url=get_settings().database_url,
         jwt_secret=secrets.token_urlsafe(48),
-        demo_mode=demo_mode,
         cookie_secure=True,
     )
 
@@ -130,20 +129,18 @@ def test_production_settings_enforce_security_invariants() -> None:
             jwt_secret=secrets.token_urlsafe(8),
         )
 
-    with pytest.raises(ValueError, match="DEMO_MODE"):
-        Settings(
-            app_env="production",
-            database_url=TEST_DB_URL,
-            jwt_secret=secrets.token_urlsafe(48),
-            demo_mode=True,
-        )
-
     with pytest.raises(ValueError, match="CORS_ORIGINS"):
         Settings(
             app_env="test",
             database_url=TEST_DB_URL,
             cors_origins="*",
         )
+
+    normalized_pg = Settings(
+        app_env="test",
+        database_url="postgres://u:p@db.railway.internal:5432/prod",
+    )
+    assert normalized_pg.database_url == "postgresql+psycopg://u:p@db.railway.internal:5432/prod"
 
 
 # ---------------------------------------------------------------------------
@@ -346,7 +343,7 @@ def test_login_sets_secure_cookie_and_returns_jwt_without_password_hash(
     auth_db: dict[str, object],
 ) -> None:
     password = str(auth_db["password"])
-    app = _create_app_with_settings(_make_settings(demo_mode=False))
+    app = _create_app_with_settings(_make_settings())
 
     with TestClient(app) as client:
         resp = client.post(
@@ -461,27 +458,86 @@ def test_refresh_rotation_reuse_detection_and_logout(auth_db: dict[str, object])
         )
 
 
-def test_demo_login_disabled_when_demo_mode_false_and_works_when_true(
+def test_demo_endpoints_are_removed_and_admin_crud_works(
     auth_db: dict[str, object],
 ) -> None:
-    app_disabled = _create_app_with_settings(_make_settings(demo_mode=False))
-    with TestClient(app_disabled) as client:
-        assert client.get("/api/auth/demo-personas").status_code == 403
-        assert client.post("/api/auth/demo-login", json={"persona": "nassim"}).status_code == 403
+    password = str(auth_db["password"])
+    app = _create_app_with_settings(_make_settings())
+    with TestClient(app) as client:
+        assert client.get("/api/auth/demo-personas").status_code == 404
+        assert client.post("/api/auth/demo-login", json={"persona": "nassim"}).status_code == 404
 
-    app_enabled = _create_app_with_settings(_make_settings(demo_mode=True))
-    with TestClient(app_enabled) as client:
-        personas_resp = client.get("/api/auth/demo-personas")
-        assert personas_resp.status_code == 200
-        assert len(personas_resp.json()) == 6
+        drh_token = _login_bearer(client, "samira@doxa.dz", password)
+        headers = {"Authorization": f"Bearer {drh_token}"}
 
-        demo_resp = client.post("/api/auth/demo-login", json={"persona": "mehdi"})
-        assert demo_resp.status_code == 200
-        token = demo_resp.json()["access_token"]
-        me_resp = client.get("/api/auth/me", headers={"Authorization": f"Bearer {token}"})
-        assert me_resp.status_code == 200
-        assert me_resp.json()["role"] == "evaluateur"
-        assert me_resp.json()["email"] == "mehdi@doxa.dz"
+        # DRH peut lister et créer un utilisateur interne (mais pas créer un ADMIN).
+        list_resp = client.get("/api/admin/users", headers=headers)
+        assert list_resp.status_code == 200
+        assert list_resp.json()["total"] >= 4
+
+        forbidden_admin = client.post(
+            "/api/admin/users",
+            headers=headers,
+            json={
+                "email": "superadmin@entreprise.com",
+                "nom": "Root",
+                "prenom": "Admin",
+                "role": "admin",
+                "password": "StrongPassword2026",
+            },
+        )
+        assert forbidden_admin.status_code == 403
+
+        created_resp = client.post(
+            "/api/admin/users",
+            headers=headers,
+            json={
+                "email": "nouveau.recruteur@entreprise.com",
+                "nom": "Bensaid",
+                "prenom": "Yasmine",
+                "role": "recruteur",
+                "password": "StrongPassword2026",
+                "send_invitation_email": False,
+            },
+        )
+        assert created_resp.status_code == 201
+        created_id = created_resp.json()["id"]
+
+        # Connexion immédiate + changement de mot de passe
+        new_tok = _login_bearer(client, "nouveau.recruteur@entreprise.com", "StrongPassword2026")
+        chg_resp = client.post(
+            "/api/auth/change-password",
+            headers={"Authorization": f"Bearer {new_tok}"},
+            json={
+                "current_password": "StrongPassword2026",
+                "new_password": "UpdatedPassword2027",
+            },
+        )
+        assert chg_resp.status_code == 200
+        assert _login_bearer(client, "nouveau.recruteur@entreprise.com", "UpdatedPassword2027")
+
+        # Désactivation par DRH
+        patch_resp = client.patch(
+            f"/api/admin/users/{created_id}",
+            headers=headers,
+            json={"actif": False},
+        )
+        assert patch_resp.status_code == 200
+        assert patch_resp.json()["actif"] is False
+
+        # Création d'un département et d'une compétence
+        dept_resp = client.post(
+            "/api/organisation/departments",
+            headers=headers,
+            json={"nom": "Opérations Cloud", "langues_defaut": ["Français", "Anglais"]},
+        )
+        assert dept_resp.status_code == 201
+        comp_resp = client.post(
+            "/api/organisation/competences",
+            headers=headers,
+            json={"libelle": "Kubernetes", "categorie": "Technique"},
+        )
+        assert comp_resp.status_code == 201
 
 
 def test_require_roles_distinguishes_401_and_403(auth_db: dict[str, object]) -> None:

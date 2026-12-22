@@ -1095,3 +1095,80 @@ def update_candidature_statuses_from_decision(
             )
         )
     session.flush()
+
+
+def create_candidature_with_candidat(
+    session: Session,
+    *,
+    offre_id: int,
+    email: str,
+    nom: str,
+    prenom: str,
+    telephone: str | None,
+    canal_source: CanalSource,
+    user_id: int | None,
+    actor: ActorContext,
+    audit_port: AuditPort,
+) -> Candidature:
+    """Crée (ou réutilise) un `Candidat` puis enregistre sa `Candidature` sur une offre."""
+    normalized_email = email.strip().lower()
+    candidat = session.exec(select(Candidat).where(Candidat.email == normalized_email)).first()
+    if candidat is None:
+        candidat = Candidat(
+            user_id=user_id,
+            email=normalized_email,
+            nom=nom.strip(),
+            prenom=prenom.strip(),
+            telephone=telephone.strip() if telephone and telephone.strip() else None,
+        )
+        session.add(candidat)
+        session.flush()
+    else:
+        if user_id is not None and candidat.user_id is None:
+            candidat.user_id = user_id
+        if telephone and telephone.strip() and not candidat.telephone:
+            candidat.telephone = telephone.strip()
+        session.add(candidat)
+        session.flush()
+
+    candidat_id = _require_id(candidat.id)
+    existing = session.exec(
+        select(Candidature).where(
+            Candidature.candidat_id == candidat_id,
+            Candidature.offre_id == offre_id,
+        )
+    ).first()
+    if existing is not None:
+        raise DuplicateCandidatureError(
+            "Une candidature existe déjà pour cette adresse email sur cette offre."
+        )
+
+    candidature = Candidature(
+        candidat_id=candidat_id,
+        offre_id=offre_id,
+        canal_source=canal_source.value,
+        statut=StatutCandidature.RECUE.value,
+    )
+    session.add(candidature)
+    try:
+        session.flush()
+    except IntegrityError as exc:
+        session.rollback()
+        raise DuplicateCandidatureError(
+            "Une candidature existe déjà pour cette adresse email sur cette offre."
+        ) from exc
+
+    candidature_id = _require_id(candidature.id)
+    audit_port.record_event(
+        session,
+        action="candidature.created",
+        entity_type="candidature",
+        entity_id=candidature_id,
+        actor=actor,
+        new_status=StatutCandidature.RECUE.value,
+        offre_id=offre_id,
+        metadata={"canal_source": canal_source.value},
+    )
+    session.commit()
+    session.refresh(candidature)
+    return candidature

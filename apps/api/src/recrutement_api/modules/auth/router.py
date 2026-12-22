@@ -1,17 +1,26 @@
-"""Routes HTTP du module auth (login JWT, refresh par cookie, logout, me, mode démo)."""
+"""Routes HTTP du module auth (JWT, refresh, changement/reset MDP) et administration comptes."""
 
 from typing import Annotated
 
-from fastapi import APIRouter, Cookie, Depends, HTTPException, Response, status
+from fastapi import APIRouter, Cookie, Depends, HTTPException, Query, Response, status
 
 from recrutement_api.core.config import Settings, get_settings
 from recrutement_api.core.db import SessionDep
+from recrutement_api.core.rate_limit import rate_limit
 from recrutement_api.modules.auth import service
-from recrutement_api.modules.auth.dependencies import CurrentUserDep
+from recrutement_api.modules.auth.dependencies import CurrentUserDep, require_roles
+from recrutement_api.modules.auth.models import UserRole
 from recrutement_api.modules.auth.schemas import (
-    DemoLoginRequest,
-    DemoPersonaRead,
+    AdminResetPasswordResponse,
+    AdminUserCreate,
+    AdminUserListRead,
+    AdminUserUpdate,
+    AuthenticatedUser,
+    ChangePasswordRequest,
+    ForgotPasswordRequest,
     LoginRequest,
+    MessageResponse,
+    ResetPasswordRequest,
     TokenResponse,
     UserRead,
 )
@@ -20,7 +29,12 @@ REFRESH_COOKIE_NAME = "refresh_token"
 REFRESH_COOKIE_PATH = "/api/auth"
 
 router = APIRouter(prefix="/auth", tags=["auth"])
+admin_router = APIRouter(prefix="/admin", tags=["admin"])
 SettingsDep = Annotated[Settings, Depends(get_settings)]
+AdminOrDrhDep = Annotated[
+    AuthenticatedUser,
+    Depends(require_roles(UserRole.ADMIN, UserRole.DRH)),
+]
 
 
 def _set_refresh_cookie(response: Response, raw_token: str, settings: Settings) -> None:
@@ -55,6 +69,7 @@ def _raise_http(exc: service.AuthError) -> HTTPException:
 @router.post(
     "/login",
     response_model=TokenResponse,
+    dependencies=[Depends(rate_limit("auth_login", max_requests=15, window_seconds=60))],
     summary="Connexion par email et mot de passe (argon2id → JWT 15 min + refresh cookie 7j)",
 )
 def login(
@@ -134,43 +149,168 @@ def read_me(current_user: CurrentUserDep, session: SessionDep) -> UserRead:
     return service.to_user_read(user)
 
 
-@router.get(
-    "/demo-personas",
-    response_model=list[DemoPersonaRead],
-    summary="Liste les 6 personas de l'Annexe (uniquement si DEMO_MODE=true)",
+@router.post(
+    "/change-password",
+    response_model=MessageResponse,
+    summary="Modifie le mot de passe de l'utilisateur connecté et révoque les anciennes sessions",
 )
-def get_demo_personas(settings: SettingsDep) -> list[DemoPersonaRead]:
+def change_password(
+    payload: ChangePasswordRequest,
+    response: Response,
+    current_user: CurrentUserDep,
+    session: SessionDep,
+    settings: SettingsDep,
+) -> MessageResponse:
     try:
-        return service.list_demo_personas(settings)
+        service.change_user_password(
+            session,
+            user_id=current_user.id,
+            current_password=payload.current_password,
+            new_password=payload.new_password,
+        )
     except service.AuthError as exc:
         raise _raise_http(exc) from exc
 
+    _clear_refresh_cookie(response, settings)
+    return MessageResponse(message="Mot de passe mis à jour avec succès.")
+
 
 @router.post(
-    "/demo-login",
-    response_model=TokenResponse,
-    summary="Connexion rapide à un persona de démo via vrai JWT (uniquement si DEMO_MODE=true)",
+    "/forgot-password",
+    response_model=MessageResponse,
+    dependencies=[Depends(rate_limit("auth_forgot", max_requests=5, window_seconds=60))],
+    summary="Déclenche l'envoi d'un lien de réinitialisation de mot de passe par email",
 )
-def demo_login(
-    payload: DemoLoginRequest,
-    response: Response,
+def forgot_password(
+    payload: ForgotPasswordRequest,
     session: SessionDep,
     settings: SettingsDep,
-) -> TokenResponse:
+) -> MessageResponse:
+    service.request_password_reset(session, email=payload.email, settings=settings)
+    return MessageResponse(
+        message=(
+            "Si un compte actif correspond à cette adresse, "
+            "un email de réinitialisation a été envoyé."
+        )
+    )
+
+
+@router.post(
+    "/reset-password",
+    response_model=MessageResponse,
+    dependencies=[Depends(rate_limit("auth_reset", max_requests=10, window_seconds=60))],
+    summary="Confirme la réinitialisation du mot de passe via un jeton sécurisé à usage unique",
+)
+def reset_password(
+    payload: ResetPasswordRequest,
+    session: SessionDep,
+) -> MessageResponse:
     try:
-        user = service.authenticate_demo_persona(
+        service.confirm_password_reset(
             session,
-            persona=payload.persona,
-            email=payload.email,
+            raw_token=payload.token,
+            new_password=payload.new_password,
+        )
+    except service.AuthError as exc:
+        raise _raise_http(exc) from exc
+    return MessageResponse(
+        message="Mot de passe réinitialisé. Vous pouvez maintenant vous connecter."
+    )
+
+
+# ---------------------------------------------------------------------------
+# Routes d'administration des comptes (/api/admin/users)
+# ---------------------------------------------------------------------------
+
+
+@admin_router.get(
+    "/users",
+    response_model=AdminUserListRead,
+    summary="Liste paginée et filtrable des comptes utilisateurs (Admin / DRH)",
+)
+def admin_list_users(
+    session: SessionDep,
+    _: AdminOrDrhDep,
+    q: Annotated[str | None, Query(max_length=200)] = None,
+    role: Annotated[UserRole | None, Query()] = None,
+    actif: Annotated[bool | None, Query()] = None,
+    department_id: Annotated[int | None, Query(ge=1)] = None,
+    limit: Annotated[int, Query(ge=1, le=100)] = 50,
+    offset: Annotated[int, Query(ge=0)] = 0,
+) -> AdminUserListRead:
+    return service.list_users_admin(
+        session,
+        q=q,
+        role=role,
+        actif=actif,
+        department_id=department_id,
+        limit=limit,
+        offset=offset,
+    )
+
+
+@admin_router.post(
+    "/users",
+    response_model=UserRead,
+    status_code=status.HTTP_201_CREATED,
+    summary="Crée un compte utilisateur interne ou évaluateur (Admin / DRH)",
+)
+def admin_create_user(
+    payload: AdminUserCreate,
+    session: SessionDep,
+    actor: AdminOrDrhDep,
+    settings: SettingsDep,
+) -> UserRead:
+    try:
+        return service.create_user_admin(
+            session,
+            actor=actor,
+            payload=payload,
             settings=settings,
         )
     except service.AuthError as exc:
         raise _raise_http(exc) from exc
 
-    access_token, raw_refresh, expires_in = service.issue_session_tokens(session, user, settings)
-    _set_refresh_cookie(response, raw_refresh, settings)
-    return TokenResponse(
-        access_token=access_token,
-        expires_in=expires_in,
-        user=service.to_user_read(user),
-    )
+
+@admin_router.patch(
+    "/users/{user_id}",
+    response_model=UserRead,
+    summary="Met à jour un compte utilisateur (rôle, département, statut actif)",
+)
+def admin_update_user(
+    user_id: int,
+    payload: AdminUserUpdate,
+    session: SessionDep,
+    actor: AdminOrDrhDep,
+) -> UserRead:
+    try:
+        return service.update_user_admin(
+            session,
+            actor=actor,
+            user_id=user_id,
+            payload=payload,
+        )
+    except service.AuthError as exc:
+        raise _raise_http(exc) from exc
+
+
+@admin_router.post(
+    "/users/{user_id}/reset-password",
+    response_model=AdminResetPasswordResponse,
+    summary="Envoie un lien de réinitialisation de mot de passe à un utilisateur",
+)
+def admin_reset_user_password(
+    user_id: int,
+    session: SessionDep,
+    actor: AdminOrDrhDep,
+    settings: SettingsDep,
+) -> AdminResetPasswordResponse:
+    try:
+        return service.admin_trigger_password_reset(
+            session,
+            actor=actor,
+            user_id=user_id,
+            settings=settings,
+        )
+    except service.AuthError as exc:
+        raise _raise_http(exc) from exc

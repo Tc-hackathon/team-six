@@ -23,14 +23,19 @@ from recrutement_api.modules.organisation.models import (
     UserCompetence,
 )
 from recrutement_api.modules.organisation.schemas import (
+    CompetenceCreate,
+    CompetenceRead,
     CriteriaCatalogRead,
+    DepartmentCreate,
     DepartmentDetailRead,
     DepartmentListRead,
     DepartmentRead,
+    DepartmentUpdate,
     EvaluatorListRead,
     EvaluatorRead,
     PerimetreRead,
     UserCompetenceRead,
+    UserCompetencesUpdate,
 )
 
 ELIGIBLE_EVALUATOR_MIN_LEVEL = 4
@@ -310,3 +315,119 @@ def list_existing_competence_ids(
         return set()
     rows = session.exec(select(Competence.id).where(col(Competence.id).in_(unique_ids))).all()
     return {row for row in rows if row is not None}
+
+
+def create_department(session: Session, payload: DepartmentCreate) -> DepartmentRead:
+    existing = session.exec(
+        select(Department).where(func.lower(Department.nom) == payload.nom.strip().lower())
+    ).first()
+    if existing is not None:
+        raise OrganisationError(
+            "Un département portant ce nom existe déjà.",
+            code="DEPARTMENT_CONFLICT",
+            status_code=status.HTTP_409_CONFLICT,
+        )
+    dept = Department(
+        nom=payload.nom.strip(),
+        langues_defaut=[lang.strip() for lang in payload.langues_defaut if lang.strip()],
+        criteres_defaut=list(payload.criteres_defaut),
+    )
+    session.add(dept)
+    session.commit()
+    session.refresh(dept)
+    return _to_department_read(dept)
+
+
+def update_department(
+    session: Session,
+    department_id: int,
+    payload: DepartmentUpdate,
+) -> DepartmentRead:
+    dept = session.get(Department, department_id)
+    if dept is None:
+        raise DepartmentNotFoundError(department_id)
+    if payload.nom is not None:
+        conflict = session.exec(
+            select(Department).where(
+                func.lower(Department.nom) == payload.nom.strip().lower(),
+                Department.id != department_id,
+            )
+        ).first()
+        if conflict is not None:
+            raise OrganisationError(
+                "Un département portant ce nom existe déjà.",
+                code="DEPARTMENT_CONFLICT",
+                status_code=status.HTTP_409_CONFLICT,
+            )
+        dept.nom = payload.nom.strip()
+    if payload.langues_defaut is not None:
+        dept.langues_defaut = [lang.strip() for lang in payload.langues_defaut if lang.strip()]
+    if payload.criteres_defaut is not None:
+        dept.criteres_defaut = list(payload.criteres_defaut)
+    session.add(dept)
+    session.commit()
+    session.refresh(dept)
+    return _to_department_read(dept)
+
+
+def list_competences(session: Session) -> list[CompetenceRead]:
+    rows = session.exec(select(Competence).order_by(col(Competence.libelle))).all()
+    return [
+        CompetenceRead(
+            id=_require_id(item.id, "competence"),
+            libelle=item.libelle,
+            categorie=item.categorie,
+        )
+        for item in rows
+    ]
+
+
+def create_competence(session: Session, payload: CompetenceCreate) -> CompetenceRead:
+    existing = session.exec(
+        select(Competence).where(func.lower(Competence.libelle) == payload.libelle.strip().lower())
+    ).first()
+    if existing is not None:
+        raise OrganisationError(
+            "Cette compétence existe déjà dans le référentiel.",
+            code="COMPETENCE_CONFLICT",
+            status_code=status.HTTP_409_CONFLICT,
+        )
+    comp = Competence(
+        libelle=payload.libelle.strip(),
+        categorie=payload.categorie.strip() if payload.categorie else None,
+    )
+    session.add(comp)
+    session.commit()
+    session.refresh(comp)
+    return CompetenceRead(
+        id=_require_id(comp.id, "competence"),
+        libelle=comp.libelle,
+        categorie=comp.categorie,
+    )
+
+
+def replace_user_competences(
+    session: Session,
+    user_id: int,
+    payload: UserCompetencesUpdate,
+) -> list[UserCompetenceRead]:
+    requested_ids = [item.competence_id for item in payload.competences]
+    existing_ids = list_existing_competence_ids(session, requested_ids)
+    missing = set(requested_ids) - existing_ids
+    if missing:
+        raise OrganisationError(
+            f"Compétence(s) introuvable(s) : {sorted(missing)}",
+            code="COMPETENCE_NOT_FOUND",
+            status_code=status.HTTP_404_NOT_FOUND,
+        )
+
+    old_rows = session.exec(select(UserCompetence).where(UserCompetence.user_id == user_id)).all()
+    for row in old_rows:
+        session.delete(row)
+    session.flush()
+
+    dedup: dict[int, int] = {item.competence_id: item.niveau for item in payload.competences}
+    for comp_id, niveau in dedup.items():
+        session.add(UserCompetence(user_id=user_id, competence_id=comp_id, niveau=niveau))
+    session.commit()
+    return _load_competences_by_user(session, [user_id], min_level=1).get(user_id, [])

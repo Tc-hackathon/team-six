@@ -11,9 +11,11 @@ import pkgutil
 
 from fastapi import APIRouter
 
+from recrutement_api.modules.analytics import router as analytics
 from recrutement_api.modules.assistant import router as assistant
 from recrutement_api.modules.audit import router as audit
 from recrutement_api.modules.auth import router as auth
+from recrutement_api.modules.candidatures import public_router as carrieres
 from recrutement_api.modules.candidatures import router as candidatures
 from recrutement_api.modules.decisions import router as decisions
 from recrutement_api.modules.demandes import router as demandes
@@ -28,17 +30,20 @@ from recrutement_api.modules.organisation import router as organisation
 ROUTERS: tuple[APIRouter, ...] = (
     health.router,
     auth.router,
+    auth.admin_router,
     organisation.router,
     organisation.me_router,
     demandes.router,
     offres.router,
     candidatures.router,
+    carrieres.router,
     documents.router,
     entretiens.router,
     evaluations.router,
     decisions.router,
     notifications.router,
     audit.router,
+    analytics.router,
     assistant.router,
 )
 

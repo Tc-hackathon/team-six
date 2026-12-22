@@ -1,15 +1,13 @@
 import { useMemo, useState } from 'react';
 import { useNavigate } from 'react-router';
 
-import { DemoPersonaSwitcher, ROLE_LABELS, useAuth } from '@/modules/auth';
+import { ROLE_LABELS, useAuth } from '@/modules/auth';
 import { ApiError } from '@/shared/api/http';
-import { getMailpitUrl } from '@/shared/config/env';
 import {
   BrandMarkIcon,
   BriefcaseIcon,
   CalendarIcon,
   ChevronDownIcon,
-  ExternalLinkIcon,
   LogOutIcon,
   MailIcon,
 } from '@/shared/ui/Icons';
@@ -74,9 +72,8 @@ function inferOfferTitleFromEmails(
 }
 
 export function CandidateGuidedView() {
-  const { user, isDemoMode, logout } = useAuth();
+  const { user, logout } = useAuth();
   const navigate = useNavigate();
-  const mailpitUrl = getMailpitUrl();
   const [expandedEmailId, setExpandedEmailId] = useState<number | null>(null);
 
   const candidaturesQuery = useMyCandidaturesQuery(true);
@@ -125,21 +122,6 @@ export function CandidateGuidedView() {
         </div>
 
         <div className="candidate-portal__actions">
-          {isDemoMode ? (
-            <>
-              <DemoPersonaSwitcher placement="bottom" />
-              <a
-                href={mailpitUrl}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="btn btn--ghost btn--sm"
-              >
-                <MailIcon size={14} />
-                <span>Mailpit</span>
-                <ExternalLinkIcon size={12} />
-              </a>
-            </>
-          ) : null}
           <button
             type="button"
             className="btn btn--secondary btn--sm"
