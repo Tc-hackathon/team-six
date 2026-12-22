@@ -30,6 +30,7 @@ from recrutement_api.modules.auth.models import (
 from recrutement_api.modules.auth.schemas import (
     AdminResetPasswordResponse,
     AdminUserCreate,
+    AdminUserCreatedRead,
     AdminUserListRead,
     AdminUserUpdate,
     AuthenticatedUser,
@@ -546,13 +547,87 @@ def list_users_admin(
     )
 
 
+def _generate_temporary_password() -> str:
+    """Génère un mot de passe temporaire lisible et conforme (>= 12 car., lettres + chiffres)."""
+    alphabet = "ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnpqrstuvwxyz23456789"
+    body = "".join(secrets.choice(alphabet) for _ in range(10))
+    return f"Dx{body}9!"
+
+
+def _send_welcome_credentials_email(
+    *,
+    recipient_email: str,
+    prenom: str,
+    role_label: str,
+    temporary_password: str,
+    settings: Settings,
+) -> tuple[bool, str | None]:
+    """Envoie les identifiants initiaux (email + mot de passe) via Resend ou SMTP."""
+    from recrutement_api.modules.notifications.transport import get_email_transport
+
+    base_url = settings.app_public_base_url.rstrip("/")
+    login_url = f"{base_url}/login"
+    safe_name = html.escape(prenom or "Collaborateur")
+    safe_email = html.escape(recipient_email)
+    safe_pwd = html.escape(temporary_password)
+    safe_role = html.escape(role_label)
+    safe_url = html.escape(login_url)
+
+    subject = "Bienvenue sur Doxa Recrutement — Vos identifiants de connexion"
+    body_text = (
+        f"Bonjour {prenom},\n\n"
+        f"Votre compte Doxa Recrutement (rôle : {role_label}) a été créé.\n\n"
+        f"Adresse email : {recipient_email}\n"
+        f"Mot de passe temporaire : {temporary_password}\n"
+        f"Connexion : {login_url}\n\n"
+        "Par sécurité, nous vous invitons à modifier ce mot de passe après votre première "
+        "connexion (en cliquant sur votre profil en bas à gauche -> Sécurité du compte).\n"
+    )
+    body_html = (
+        f"<div style='font-family:Arial,sans-serif;max-width:560px;margin:0 auto;color:#111827'>"
+        f"<h2 style='margin-bottom:8px'>Bienvenue sur Doxa Recrutement</h2>"
+        f"<p>Bonjour {safe_name},</p>"
+        f"<p>Votre compte collaborateur (<strong>{safe_role}</strong>) a été activé.</p>"
+        "<div style='background:#f3f4f6;border:1px solid #e5e7eb;border-radius:8px;"
+        "padding:14px 16px;margin:16px 0'>"
+        f"<p style='margin:0 0 6px'><strong>Email :</strong> {safe_email}</p>"
+        f"<p style='margin:0'><strong>Mot de passe :</strong> "
+        f"<code style='font-size:15px;background:#fff;padding:2px 6px;border-radius:4px'>"
+        f"{safe_pwd}</code></p>"
+        "</div>"
+        f"<p><a href='{safe_url}' style='display:inline-block;background:#111827;color:#fff;"
+        "padding:10px 16px;border-radius:6px;text-decoration:none;font-weight:600'>"
+        "Se connecter à la plateforme</a></p>"
+        "<p style='font-size:13px;color:#4b5563'>Pensez à modifier votre mot de passe dès votre "
+        "première connexion depuis votre profil (Sécurité du compte).</p>"
+        "</div>"
+    )
+
+    try:
+        get_email_transport().send_email(
+            recipient_email=recipient_email,
+            subject=subject,
+            body_text=body_text,
+            body_html=body_html,
+        )
+        return True, None
+    except Exception as exc:
+        logger.warning(
+            "Échec d'envoi de l'email d'identifiants à %s : %s",
+            recipient_email,
+            exc,
+            exc_info=True,
+        )
+        return False, str(exc)
+
+
 def create_user_admin(
     session: Session,
     *,
     actor: AuthenticatedUser,
     payload: AdminUserCreate,
     settings: Settings,
-) -> UserRead:
+) -> AdminUserCreatedRead:
     if payload.role == UserRole.ADMIN and actor.role != UserRole.ADMIN:
         raise AdminForbiddenError("Seul un administrateur peut créer un compte administrateur.")
 
@@ -560,7 +635,7 @@ def create_user_admin(
     if session.exec(select(User).where(User.email == normalized)).first() is not None:
         raise UserConflictError()
 
-    raw_password = payload.password or secrets.token_urlsafe(24)
+    raw_password = payload.password or _generate_temporary_password()
     user = User(
         email=normalized,
         nom=payload.nom.strip(),
@@ -574,10 +649,23 @@ def create_user_admin(
     session.commit()
     session.refresh(user)
 
-    if payload.send_invitation_email and payload.password is None:
-        _issue_password_reset_token(session, user=user, settings=settings, is_invitation=True)
+    email_sent = False
+    email_error: str | None = None
+    if payload.send_invitation_email:
+        email_sent, email_error = _send_welcome_credentials_email(
+            recipient_email=user.email,
+            prenom=user.prenom,
+            role_label=payload.role.value,
+            temporary_password=raw_password,
+            settings=settings,
+        )
 
-    return to_user_read(user)
+    base = to_user_read(user)
+    return AdminUserCreatedRead(
+        **base.model_dump(),
+        email_sent=email_sent,
+        email_error=email_error,
+    )
 
 
 def update_user_admin(

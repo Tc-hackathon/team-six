@@ -29,6 +29,7 @@ InternalRole = Literal[
     "recruteur",
     "evaluateur_interne",
     "evaluateur",
+    "admin",
 ]
 
 AssistantCode = Literal[
@@ -47,7 +48,7 @@ AssistantCode = Literal[
 ToolMode = Literal["L", "A"]
 
 INTERNAL_ROLES: frozenset[str] = frozenset(
-    {"manager", "drh", "recruteur", "evaluateur_interne", "evaluateur"}
+    {"manager", "drh", "recruteur", "evaluateur_interne", "evaluateur", "admin"}
 )
 BLOCKED_ROLES: frozenset[str] = frozenset({"candidat"})
 
@@ -84,6 +85,7 @@ ROLE_ASSISTANTS: dict[InternalRole, frozenset[AssistantCode]] = {
     "recruteur": frozenset({"A0", "A2", "A3", "A4", "A5", "A6", "A7", "A8"}),
     "evaluateur_interne": frozenset({"A0", "A4", "A6", "A7"}),
     "evaluateur": frozenset({"A0", "A4", "A6", "A9"}),
+    "admin": frozenset({"A0", "A1", "A2", "A3", "A4", "A5", "A6", "A7", "A8", "A9"}),
 }
 
 ROLE_CAPABILITIES_HINT: dict[InternalRole, str] = {
@@ -109,6 +111,11 @@ ROLE_CAPABILITIES_HINT: dict[InternalRole, str] = {
         "En tant qu'évaluateur opérationnel, vous pouvez préparer vos entretiens assignés (A9), "
         "interroger uniquement les CV qui vous sont assignés (A4) et déclarer vos "
         "disponibilités ou un désistement après confirmation (A6)."
+    ),
+    "admin": (
+        "En tant qu'administrateur, vous disposez d'un accès complet aux assistants internes "
+        "(demandes A1, offres A2, canaux A3, RAG documentaire A4, actions A6, planning A7, "
+        "synthèse A8 et préparation A9)."
     ),
 }
 
@@ -377,7 +384,11 @@ TOOL_CATALOG: dict[str, ToolSpec] = {
 }
 
 ROLE_TOOLS: dict[InternalRole, frozenset[str]] = {
-    role: frozenset(name for name, spec in TOOL_CATALOG.items() if role in spec.allowed_roles)
+    role: (
+        frozenset(TOOL_CATALOG.keys())
+        if role == "admin"
+        else frozenset(name for name, spec in TOOL_CATALOG.items() if role in spec.allowed_roles)
+    )
     for role in ROLE_ASSISTANTS
 }
 
@@ -417,7 +428,7 @@ class AgentUserContext(BaseModel):
         spec = TOOL_CATALOG.get(tool_name)
         if spec is None:
             return False
-        if self.role not in spec.allowed_roles:
+        if self.role != "admin" and self.role not in spec.allowed_roles:
             return False
         return assistant is None or assistant in spec.assistants
 

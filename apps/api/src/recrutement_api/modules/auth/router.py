@@ -13,6 +13,7 @@ from recrutement_api.modules.auth.models import UserRole
 from recrutement_api.modules.auth.schemas import (
     AdminResetPasswordResponse,
     AdminUserCreate,
+    AdminUserCreatedRead,
     AdminUserListRead,
     AdminUserUpdate,
     AuthenticatedUser,
@@ -251,16 +252,16 @@ def admin_list_users(
 
 @admin_router.post(
     "/users",
-    response_model=UserRead,
+    response_model=AdminUserCreatedRead,
     status_code=status.HTTP_201_CREATED,
-    summary="Crée un compte utilisateur interne ou évaluateur (Admin / DRH)",
+    summary="Crée un compte collaborateur et envoie son mot de passe par email (Resend / SMTP)",
 )
 def admin_create_user(
     payload: AdminUserCreate,
     session: SessionDep,
     actor: AdminOrDrhDep,
     settings: SettingsDep,
-) -> UserRead:
+) -> AdminUserCreatedRead:
     try:
         return service.create_user_admin(
             session,

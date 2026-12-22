@@ -1,9 +1,4 @@
-import {
-  type KeyboardEvent,
-  type PointerEvent as ReactPointerEvent,
-  useEffect,
-  useRef,
-} from 'react';
+import { useEffect } from 'react';
 
 import { AnalyticsDashboardPanel } from '@/modules/analytics';
 import { AuditTimelinePanel } from '@/modules/audit';
@@ -30,14 +25,7 @@ import {
   RecruiterOffersPanel,
   type StrategyPrefill,
 } from '@/modules/offres';
-import {
-  PANEL_MAX_WIDTH,
-  PANEL_MIN_WIDTH,
-  type PanelDescriptor,
-  closePanel,
-  setPanelWidth,
-  usePanelState,
-} from '@/shared/panelStore';
+import { type PanelDescriptor, closePanel, usePanelState } from '@/shared/panelStore';
 import { CloseIcon, PanelRightIcon } from '@/shared/ui/Icons';
 import { EmptyState } from '@/shared/ui/StateViews';
 import { StatusBadge } from '@/shared/ui/StatusBadge';
@@ -252,13 +240,12 @@ function renderSpecializedPanel(panel: PanelDescriptor) {
 }
 
 export function RightPanelHost() {
-  const { activePanel, width } = usePanelState();
-  const dragStateRef = useRef<{ startX: number; startWidth: number } | null>(null);
+  const { activePanel } = usePanelState();
 
   useEffect(() => {
     if (!activePanel) return;
 
-    function handleKeyDown(event: KeyboardEvent | globalThis.KeyboardEvent) {
+    function handleKeyDown(event: globalThis.KeyboardEvent) {
       if (event.key === 'Escape') {
         closePanel();
       }
@@ -270,30 +257,6 @@ export function RightPanelHost() {
     };
   }, [activePanel]);
 
-  useEffect(() => {
-    function handlePointerMove(event: PointerEvent) {
-      const drag = dragStateRef.current;
-      if (!drag) return;
-      const delta = drag.startX - event.clientX;
-      setPanelWidth(drag.startWidth + delta);
-    }
-
-    function handlePointerUp() {
-      dragStateRef.current = null;
-      document.body.classList.remove('is-resizing-panel');
-    }
-
-    window.addEventListener('pointermove', handlePointerMove);
-    window.addEventListener('pointerup', handlePointerUp);
-    window.addEventListener('pointercancel', handlePointerUp);
-    return () => {
-      window.removeEventListener('pointermove', handlePointerMove);
-      window.removeEventListener('pointerup', handlePointerUp);
-      window.removeEventListener('pointercancel', handlePointerUp);
-      document.body.classList.remove('is-resizing-panel');
-    };
-  }, []);
-
   if (!activePanel) {
     return null;
   }
@@ -303,108 +266,88 @@ export function RightPanelHost() {
   const specializedContent = renderSpecializedPanel(activePanel);
   const payloadEntries = activePanel.payload ? Object.entries(activePanel.payload) : [];
 
-  function handleResizeStart(event: ReactPointerEvent<HTMLDivElement>) {
-    event.preventDefault();
-    dragStateRef.current = { startX: event.clientX, startWidth: width };
-    document.body.classList.add('is-resizing-panel');
-  }
-
-  function handleResizeKeyDown(event: KeyboardEvent<HTMLDivElement>) {
-    if (event.key === 'ArrowLeft') {
-      event.preventDefault();
-      setPanelWidth(width + 24);
-    } else if (event.key === 'ArrowRight') {
-      event.preventDefault();
-      setPanelWidth(width - 24);
-    }
-  }
-
   return (
-    <aside
-      className="right-panel"
-      style={{ '--panel-width': `${String(width)}px` } as React.CSSProperties}
-      role="complementary"
-      aria-label={activePanel.title}
+    <div
+      className="panel-modal-backdrop"
+      onClick={(event) => {
+        if (event.target === event.currentTarget) {
+          closePanel();
+        }
+      }}
     >
-      <div
-        className="right-panel__resizer"
-        role="separator"
-        aria-orientation="vertical"
-        aria-label="Redimensionner le panneau latéral"
-        aria-valuemin={PANEL_MIN_WIDTH}
-        aria-valuemax={PANEL_MAX_WIDTH}
-        aria-valuenow={width}
-        tabIndex={0}
-        onPointerDown={handleResizeStart}
-        onKeyDown={handleResizeKeyDown}
-      />
-
-      <header className="right-panel__header">
-        <div className="right-panel__heading">
-          <span className="right-panel__icon" aria-hidden="true">
-            <PanelIcon size={17} />
-          </span>
-          <div className="right-panel__titles">
-            <h2 className="right-panel__title">{activePanel.title}</h2>
-            {activePanel.subtitle ? (
-              <p className="right-panel__subtitle">{activePanel.subtitle}</p>
-            ) : meta?.subtitle ? (
-              <p className="right-panel__subtitle">{meta.subtitle}</p>
-            ) : null}
+      <aside
+        className="right-panel right-panel--modal"
+        role="complementary"
+        aria-modal="true"
+        aria-label={activePanel.title}
+      >
+        <header className="right-panel__header">
+          <div className="right-panel__heading">
+            <span className="right-panel__icon" aria-hidden="true">
+              <PanelIcon size={17} />
+            </span>
+            <div className="right-panel__titles">
+              <h2 className="right-panel__title">{activePanel.title}</h2>
+              {activePanel.subtitle ? (
+                <p className="right-panel__subtitle">{activePanel.subtitle}</p>
+              ) : meta?.subtitle ? (
+                <p className="right-panel__subtitle">{meta.subtitle}</p>
+              ) : null}
+            </div>
           </div>
+          <button
+            type="button"
+            className="icon-btn"
+            aria-label="Fermer le panneau"
+            title="Fermer la fenêtre (Échap)"
+            onClick={closePanel}
+          >
+            <CloseIcon size={18} />
+          </button>
+        </header>
+
+        <div className="right-panel__body">
+          {specializedContent ? (
+            specializedContent
+          ) : (
+            <>
+              {payloadEntries.length > 0 ? (
+                <section className="panel-context-card" aria-label="Contexte transmis">
+                  <h3 className="panel-context-card__title">Contexte sélectionné</h3>
+                  <dl className="panel-context-card__list">
+                    {payloadEntries.map(([key, value]) => (
+                      <div key={key} className="panel-context-card__row">
+                        <dt>{key}</dt>
+                        <dd>
+                          {key === 'statut' && typeof value === 'string' ? (
+                            <StatusBadge status={value} />
+                          ) : (
+                            formatPayloadValue(value)
+                          )}
+                        </dd>
+                      </div>
+                    ))}
+                  </dl>
+                </section>
+              ) : null}
+
+              <EmptyState
+                icon={<PanelIcon size={20} />}
+                title={meta?.label ?? activePanel.title}
+                description={
+                  meta?.description ??
+                  'Cette fenêtre métier est prête à accueillir son module (formulaires, tableaux, planning, CV ou grilles).'
+                }
+                action={
+                  meta ? (
+                    <span className="panel-slot-badge">Emplacement réservé · {meta.ownerTag}</span>
+                  ) : undefined
+                }
+              />
+            </>
+          )}
         </div>
-        <button
-          type="button"
-          className="icon-btn"
-          aria-label="Fermer le panneau"
-          title="Fermer le panneau (Échap)"
-          onClick={closePanel}
-        >
-          <CloseIcon size={18} />
-        </button>
-      </header>
-
-      <div className="right-panel__body">
-        {specializedContent ? (
-          specializedContent
-        ) : (
-          <>
-            {payloadEntries.length > 0 ? (
-              <section className="panel-context-card" aria-label="Contexte transmis">
-                <h3 className="panel-context-card__title">Contexte sélectionné</h3>
-                <dl className="panel-context-card__list">
-                  {payloadEntries.map(([key, value]) => (
-                    <div key={key} className="panel-context-card__row">
-                      <dt>{key}</dt>
-                      <dd>
-                        {key === 'statut' && typeof value === 'string' ? (
-                          <StatusBadge status={value} />
-                        ) : (
-                          formatPayloadValue(value)
-                        )}
-                      </dd>
-                    </div>
-                  ))}
-                </dl>
-              </section>
-            ) : null}
-
-            <EmptyState
-              icon={<PanelIcon size={20} />}
-              title={meta?.label ?? activePanel.title}
-              description={
-                meta?.description ??
-                'Ce panneau latéral est prêt à accueillir son module métier (formulaires, tableaux, planning, CV ou grilles).'
-              }
-              action={
-                meta ? (
-                  <span className="panel-slot-badge">Emplacement réservé · {meta.ownerTag}</span>
-                ) : undefined
-              }
-            />
-          </>
-        )}
-      </div>
-    </aside>
+      </aside>
+    </div>
   );
 }
