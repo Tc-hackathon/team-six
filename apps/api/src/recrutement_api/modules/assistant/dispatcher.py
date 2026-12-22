@@ -33,8 +33,10 @@ from recrutement_api.modules.assistant.graphs.channels_agent import (
 )
 from recrutement_api.modules.assistant.graphs.manager_request_workflow import (
     DefaultManagerRequestDataPort,
+    DemandePartielle,
     DepartmentProfile,
     JobProfileExample,
+    reconstruct_draft_from_panel_params,
     run_a1_grill_me_workflow,
 )
 from recrutement_api.modules.assistant.graphs.offer_draft_workflow import (
@@ -55,6 +57,7 @@ from recrutement_api.modules.assistant.graphs.reschedule_workflow import (
     start_a6_action_workflow,
 )
 from recrutement_api.modules.assistant.graphs.router_graph import (
+    ROLE_ALLOWED_PANELS,
     ROLE_DISPLAY_LABELS,
     EtatRouteur,
     SubgraphDispatcher,
@@ -1944,6 +1947,101 @@ def _build_inline_panel_chat_response(
     return None
 
 
+def _infer_inline_panel_for_message(message: str, role_key: str) -> str | None:
+    """Infère la surface interactive inline à monter dans le chat (bornée au RBAC du rôle)."""
+    allowed = ROLE_ALLOWED_PANELS.get(cast(Any, role_key), frozenset())
+    norm = _normalize_plain(message)
+
+    candidates: list[tuple[str, tuple[str, ...]]] = [
+        (
+            "demande_form",
+            (
+                "nouvelle demande",
+                "creer une demande",
+                "lancer une demande",
+                "formuler une demande",
+                "formulaire de demande",
+                "besoin de recruter",
+            ),
+        ),
+        (
+            "planning_entretiens",
+            (
+                "planning",
+                "mes entretiens",
+                "entretiens planifies",
+                "entretiens assignes",
+                "reprogrammer",
+                "creneaux",
+            ),
+        ),
+        (
+            "demandes_list",
+            (
+                "suivi des demandes",
+                "suivi de mes demandes",
+                "mes demandes",
+                "demandes en attente",
+                "demandes de recrutement",
+                "precisions",
+            ),
+        ),
+        (
+            "audit_timeline",
+            (
+                "journal d'audit",
+                "journal audit",
+                "audit",
+                "historique des decisions",
+            ),
+        ),
+        (
+            "synthese_decision",
+            (
+                "decision finale",
+                "decisions finales",
+                "divergences",
+                "synthese",
+                "co-valider",
+            ),
+        ),
+        (
+            "evaluation_grille",
+            (
+                "grille d'evaluation",
+                "ma grille",
+                "brouillon de grille",
+            ),
+        ),
+        (
+            "candidatures_kanban",
+            (
+                "candidatures",
+                "preselection",
+            ),
+        ),
+        (
+            "strategie_diffusion",
+            (
+                "strategie de canaux",
+                "strategie de diffusion",
+            ),
+        ),
+        (
+            "offre_detail",
+            (
+                "mes offres",
+                "offres actives",
+                "offres en cours",
+            ),
+        ),
+    ]
+    for panel_id, keywords in candidates:
+        if panel_id in allowed and any(kw in norm for kw in keywords):
+            return panel_id
+    return None
+
+
 def _run_executive_copilot_reply(
     session: Session,
     *,
@@ -2006,6 +2104,8 @@ def _run_executive_copilot_reply(
         return None
 
     chosen_panel = requested_panel_id
+    if chosen_panel is None:
+        chosen_panel = _infer_inline_panel_for_message(message, role_key)
     if chosen_panel is None and offre_id is not None:
         chosen_panel = "offre_detail"
     panel_directive = _build_panel_directive(
@@ -2023,18 +2123,73 @@ def _run_executive_copilot_reply(
     }
 
 
+def _load_active_grill_me_session(
+    session: Session,
+    conversation_id: int | None,
+) -> tuple[DemandePartielle | None, int, bool]:
+    """Charge le brouillon Grill-me A1 le plus récent dans la conversation courante."""
+    if conversation_id is None:
+        return None, 1, False
+
+    from sqlmodel import col, select
+
+    from recrutement_api.modules.assistant.models import Message
+
+    last_assistant = session.exec(
+        select(Message)
+        .where(
+            Message.conversation_id == conversation_id,
+            Message.role_message == "assistant",
+        )
+        .order_by(col(Message.id).desc())
+        .limit(1)
+    ).first()
+    if last_assistant is None or last_assistant.assistant != "A1":
+        return None, 1, False
+
+    content_json = last_assistant.content_json or {}
+    raw_panel = content_json.get("open_panel")
+    if not isinstance(raw_panel, dict) or raw_panel.get("panel_id") != "demande_form":
+        return None, 1, False
+
+    draft, prev_turn, is_ready = reconstruct_draft_from_panel_params(raw_panel.get("params"))
+    if draft is None:
+        return None, 1, False
+    return draft, prev_turn + 1, not is_ready
+
+
+def _is_topic_switch_away_from_grill(message: str) -> bool:
+    norm = _normalize_plain(message)
+    return any(
+        kw in norm
+        for kw in (
+            "suivi de mes demandes",
+            "suivi des demandes",
+            "mes demandes",
+            "decision finale",
+            "decisions finales",
+            "co-valider",
+            "journal d'audit",
+            "bonjour",
+            "salut",
+        )
+    )
+
+
 def handle_live_conversational_fallback(
     session: Session,
     *,
     context: AgentUserContext,
     message: str,
+    conversation_id: int | None = None,
+    run_id: str | None = None,
     offre_id: int | None = None,
     candidature_id: int | None = None,
 ) -> dict[str, Any] | None:
-    """Traite en direct les messages conversationnels ou créations d'entretien hors routeur strict.
+    """Traite en direct les messages conversationnels, suivis Grill-me A1 ou créations d'entretien.
 
-    Retourne `None` si aucun LLM n'est configuré et que le message n'est pas une création
-    d'entretien, préservant ainsi la carte `CLARIFICATION_REQUIRED` en mode déterministe/CI.
+    Retourne `None` si aucun LLM n'est configuré et que le message n'est ni un suivi Grill-me
+    ni une création d'entretien, préservant `CLARIFICATION_REQUIRED` en mode déterministe/CI.
     """
     forbidden_hit = detect_cross_role_forbidden_intent(message, role=context.role)
     if forbidden_hit is not None:
@@ -2059,6 +2214,33 @@ def handle_live_conversational_fallback(
 
     auth_user = resolve_authenticated_user(session, context)
     llm_smart = _resolve_llm_optional("smart")
+
+    # Poursuite multi-tour transparente du skill Grill-me Manager
+    if context.role in ("manager", "admin") and not _is_topic_switch_away_from_grill(message):
+        existing_draft, next_turn, is_active = _load_active_grill_me_session(
+            session, conversation_id
+        )
+        if existing_draft is not None and is_active:
+            a1_res = run_a1_grill_me_workflow(
+                context=context,
+                message=message,
+                existing_draft=existing_draft,
+                grill_turn=next_turn,
+                session=session,
+                conversation_id=conversation_id,
+                data_port=SqlModelManagerRequestDataPort(session, auth_user),
+                llm=llm_smart,
+                run_id=run_id,
+            )
+            return {
+                "target_assistant": "A1",
+                "reply_status": a1_res.status,
+                "reply_message": a1_res.message,
+                "open_panel": (
+                    a1_res.open_panel.model_dump(mode="json") if a1_res.open_panel else None
+                ),
+                "ui_blocks": _strip_run_log_blocks(a1_res.ui_blocks),
+            }
 
     direct_interview = _try_create_interview_from_chat(
         session,
@@ -2141,6 +2323,35 @@ def build_live_subgraph_dispatcher(
 
         if target == "A0":
             requested_panel = state.get("requested_panel_id")
+            if (
+                context.role in ("manager", "admin")
+                and requested_panel in (None, "demande_form")
+                and not _is_topic_switch_away_from_grill(message)
+            ):
+                existing_draft, next_turn, is_active = _load_active_grill_me_session(
+                    session, conversation_id
+                )
+                if existing_draft is not None and is_active:
+                    a1_res = run_a1_grill_me_workflow(
+                        context=context,
+                        message=message,
+                        existing_draft=existing_draft,
+                        grill_turn=next_turn,
+                        session=session,
+                        conversation_id=conversation_id,
+                        data_port=SqlModelManagerRequestDataPort(session, auth_user),
+                        llm=llm_smart,
+                        run_id=run_id,
+                    )
+                    return {
+                        "target_assistant": "A1",
+                        "reply_status": a1_res.status,
+                        "reply_message": a1_res.message,
+                        "open_panel": (
+                            a1_res.open_panel.model_dump(mode="json") if a1_res.open_panel else None
+                        ),
+                        "ui_blocks": _strip_run_log_blocks(a1_res.ui_blocks),
+                    }
             if requested_panel in ("planning_entretiens", "demandes_list", "offre_detail"):
                 inline = _build_inline_panel_chat_response(
                     session,
@@ -2217,9 +2428,12 @@ def build_live_subgraph_dispatcher(
             }
 
         if target == "A1":
+            existing_draft, next_turn, _ = _load_active_grill_me_session(session, conversation_id)
             a1_res = run_a1_grill_me_workflow(
                 context=context,
                 message=message,
+                existing_draft=existing_draft,
+                grill_turn=next_turn,
                 session=session,
                 conversation_id=conversation_id,
                 data_port=SqlModelManagerRequestDataPort(session, auth_user),

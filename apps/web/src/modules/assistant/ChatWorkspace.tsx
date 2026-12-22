@@ -19,7 +19,6 @@ import {
   AlertTriangleIcon,
   ArrowRightIcon,
   BrandMarkIcon,
-  PanelRightIcon,
   RefreshIcon,
   SendIcon,
   SparklesIcon,
@@ -29,9 +28,7 @@ import {
 import { StatusBadge } from '@/shared/ui/StatusBadge';
 
 import { useAssistantChatMutation, useAssistantFeedbackMutation } from './api';
-import { A1GrillMeCard } from './cards/A1GrillMeCard';
-import { A8SynthesisCard } from './cards/A8SynthesisCard';
-import { openPanelFromDirective } from './panelBridge';
+import { InlineChatSurface } from './InlineChatSurface';
 import { JsonUiRenderer } from './renderer/JsonUiRenderer';
 import {
   type ActionApprovalResponse,
@@ -467,11 +464,19 @@ export function ChatWorkspace({
           ) : (
             <div className="chat-messages" role="log" aria-live="polite">
               {activeThread.messages.map((message) => {
+                const hasGrillMeStudio =
+                  message.openPanel?.panel_id === 'demande_form' &&
+                  message.openPanel.params.grill_mode === true;
+
                 const visibleUiBlocks = (message.uiBlocks ?? []).filter((block) => {
                   if (typeof block !== 'object' || block === null || !('type' in block)) {
                     return true;
                   }
-                  return (block as { type?: unknown }).type !== 'run_log_drawer';
+                  const blockType = (block as { type?: unknown }).type;
+                  if (blockType === 'run_log_drawer') return false;
+                  // Quand le studio Grill-me interactif est affiché inline, éviter la carte d'alerte redondante
+                  if (hasGrillMeStudio && blockType === 'status_alert_card') return false;
+                  return true;
                 });
 
                 const alertBlockWithSameText = visibleUiBlocks.some((block) => {
@@ -507,23 +512,6 @@ export function ChatWorkspace({
                       <p className="chat-message__content">{message.content}</p>
                     ) : null}
 
-                    {message.assistant === 'A1' &&
-                    message.openPanel?.panel_id === 'demande_form' ? (
-                      <div className="ai-blocks-stack">
-                        <A1GrillMeCard directive={message.openPanel} userRole={user.role} />
-                      </div>
-                    ) : null}
-
-                    {message.assistant === 'A8' ? (
-                      <div className="ai-blocks-stack">
-                        <A8SynthesisCard
-                          content={message.content}
-                          directive={message.openPanel}
-                          userRole={user.role}
-                        />
-                      </div>
-                    ) : null}
-
                     {visibleUiBlocks.length > 0 ? (
                       <JsonUiRenderer
                         blocks={visibleUiBlocks}
@@ -537,29 +525,15 @@ export function ChatWorkspace({
                       />
                     ) : null}
 
-                    {message.openPanel &&
-                    !(
-                      (message.assistant === 'A1' &&
-                        message.openPanel.panel_id === 'demande_form') ||
-                      message.assistant === 'A8'
-                    ) ? (
-                      <div className="chat-message__actions">
-                        <button
-                          type="button"
-                          className="chat-action-card"
-                          onClick={() => {
-                            if (message.openPanel) {
-                              openPanelFromDirective(message.openPanel, user.role);
-                            }
-                          }}
-                        >
-                          <PanelRightIcon size={15} />
-                          <span>
-                            Ouvrir « {message.openPanel.title ?? message.openPanel.panel_id} »
-                          </span>
-                          <ArrowRightIcon size={13} />
-                        </button>
-                      </div>
+                    {message.openPanel ? (
+                      <InlineChatSurface
+                        directive={message.openPanel}
+                        userRole={user.role}
+                        summaryText={message.assistant === 'A8' ? message.content : undefined}
+                        onSelectPrompt={(prompt) => {
+                          submitMessage(prompt);
+                        }}
+                      />
                     ) : null}
 
                     {message.role === 'assistant' && message.conversationId ? (

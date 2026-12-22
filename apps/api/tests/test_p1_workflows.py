@@ -242,6 +242,59 @@ def test_a1_blocks_unauthorized_role() -> None:
     assert alert.props.code == "FORBIDDEN"
 
 
+def test_a1_multiturn_grill_me_resolves_challenges_and_reaches_100_percent() -> None:
+    from recrutement_api.modules.assistant.graphs.manager_request_workflow import (
+        reconstruct_draft_from_panel_params,
+    )
+
+    # Tour 1 : besoin vague avec pièges Nassim (polyvalent, 5 ans, outil interne)
+    turn1 = run_a1_grill_me_workflow(
+        context=_ctx("manager", user_id=205, department_id=1),
+        message=(
+            "J'ai besoin d'un développeur polyvalent avec 5 ans d'expérience "
+            "et maîtrise de l'outil interne Doxa."
+        ),
+        grill_turn=1,
+    )
+    assert turn1.open_panel is not None
+    params1 = turn1.open_panel.params
+    assert params1["grill_mode"] is True
+    assert params1["grill_turn"] == 1
+    assert params1["grill_ready"] is False
+    quick_choices = params1["grill_quick_choices"]
+    assert isinstance(quick_choices, list)
+    assert len(quick_choices) >= 1
+
+    # Reconstruction du brouillon depuis `open_panel.params` (exactement comme en base PostgreSQL)
+    reconstructed, prev_turn, is_ready = reconstruct_draft_from_panel_params(params1)
+    assert reconstructed is not None
+    assert prev_turn == 1
+    assert is_ready is False
+
+    # Tour 2 : le Manager répond aux questions et valide les reclassifications Nassim
+    turn2 = run_a1_grill_me_workflow(
+        context=_ctx("manager", user_id=205, department_id=1),
+        message=(
+            "Intitulé : Développeur Full-Stack Python / React. "
+            "Cause : Création de poste. 2 postes : 1 Alger, 1 Oran. "
+            "Reclasser l'outil interne en FORMABLE et passer l'expérience en IMPORTANT."
+        ),
+        existing_draft=reconstructed,
+        grill_turn=prev_turn + 1,
+    )
+    assert turn2.status == "OK"
+    assert turn2.submitted is False
+    assert turn2.manquants == []
+    assert turn2.alertes == []
+    assert turn2.open_panel is not None
+    params2 = turn2.open_panel.params
+    assert params2["grill_turn"] == 2
+    assert params2["grill_completion_pct"] == 100
+    assert params2["grill_ready"] is True
+    assert params2["nb_postes"] == 2
+    assert params2["cause"] == "CREATION"
+
+
 # ---------------------------------------------------------------------------
 # A8 — Synthèse & Divergences DRH (matrice code, 4 divergences, 0 recommandation)
 # ---------------------------------------------------------------------------

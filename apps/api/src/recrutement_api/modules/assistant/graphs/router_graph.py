@@ -217,6 +217,7 @@ INTENTIONS: dict[InternalRole, tuple[str, ...]] = {
 ROLE_ALLOWED_PANELS: dict[InternalRole, frozenset[OpenPanelId]] = {
     "recruteur": frozenset(
         {
+            "demandes_list",
             "offre_detail",
             "candidatures_kanban",
             "synthese_decision",
@@ -227,6 +228,7 @@ ROLE_ALLOWED_PANELS: dict[InternalRole, frozenset[OpenPanelId]] = {
     ),
     "evaluateur_interne": frozenset(
         {
+            "demandes_list",
             "planning_entretiens",
             "offre_detail",
             "document_viewer",
@@ -235,6 +237,7 @@ ROLE_ALLOWED_PANELS: dict[InternalRole, frozenset[OpenPanelId]] = {
     ),
     "evaluateur": frozenset(
         {
+            "demandes_list",
             "planning_entretiens",
             "evaluation_grille",
             "document_viewer",
@@ -795,14 +798,35 @@ def classify_intent_deterministic(
             )
 
     elif role == "manager":
-        if any(
+        wants_raw_form_open = any(
+            k in norm
+            for k in (
+                "ouvre le formulaire",
+                "ouvrir le formulaire",
+                "affiche le formulaire",
+                "afficher le formulaire",
+            )
+        )
+        if not wants_raw_form_open and any(
             k in norm
             for k in (
                 "grill-me",
+                "grill me",
                 "besoin de recruter",
                 "besoin d'un",
                 "besoin d'une",
                 "j'ai besoin d'",
+                "je veux recruter",
+                "je cherche un ",
+                "je cherche une ",
+                "on cherche un ",
+                "on cherche une ",
+                "lancer une demande",
+                "creer une demande",
+                "nouvelle demande",
+                "ouvrir un poste",
+                "structurer ma demande",
+                "structurer un besoin",
                 "developpeur polyvalent",
                 "definir le besoin",
                 "preciser ma demande",
@@ -811,7 +835,7 @@ def classify_intent_deterministic(
         ):
             return IntentClassification(
                 intention="grill_me_demande",
-                confiance=0.88,
+                confiance=0.9,
                 panel_id="demande_form",
             )
         if any(k in norm for k in ("ou en est", "statut de ma demande", "critere de ma demande")):
@@ -1205,7 +1229,7 @@ def build_a0_router_graph(
             dispatched = subgraph_dispatcher(state, config)
             if dispatched is not None:
                 return {
-                    "target_assistant": target_assistant,
+                    "target_assistant": dispatched.get("target_assistant", target_assistant),
                     "reply_status": dispatched.get("reply_status", "OK"),
                     "reply_message": dispatched.get("reply_message", ""),
                     "open_panel": dispatched.get("open_panel"),

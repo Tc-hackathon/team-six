@@ -243,10 +243,10 @@ const ROLE_WORKSPACES: Readonly<Record<Exclude<UserRole, 'candidat'>, RoleWorksp
     chatSuggestions: [
       {
         id: 'chat-mgr-besoin',
-        title: 'Structurer un besoin',
-        subtitle: 'Transformer un besoin en critères Indispensables / Formables',
+        title: 'Skill Grill-me · Formuler un besoin',
+        subtitle: 'Entretien guidé pour challenger vos critères (Indispensables vs Formables)',
         prompt:
-          'J’ai besoin de recruter un profil, aide-moi à structurer ma demande et les critères.',
+          'Grill-me : j’ai besoin de recruter un développeur polyvalent avec 5 ans d’expérience et maîtrise de l’outil interne Doxa.',
         icon: SparklesIcon,
       },
       {
