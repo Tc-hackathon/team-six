@@ -7,10 +7,7 @@ import { AlertTriangleIcon, BriefcaseIcon, PlusIcon } from '@/shared/ui/Icons';
 import { EmptyState, ErrorState, LoadingState } from '@/shared/ui/StateViews';
 import { StatusBadge } from '@/shared/ui/StatusBadge';
 
-import {
-  CreateOfferFromDemandeForm,
-  type OfferDraftPrefill,
-} from './CreateOfferFromDemandeForm';
+import { CreateOfferFromDemandeForm, type OfferDraftPrefill } from './CreateOfferFromDemandeForm';
 import { OfferAndStrategyDrawer, type StrategyPrefill } from './OfferAndStrategyDrawer';
 import { useOffresQuery } from './api';
 import type { OffreStatus, OffreSummaryRead } from './schemas';

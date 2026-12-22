@@ -22,13 +22,7 @@ export interface OfferDraftPrefill {
   pieces?: readonly string[];
 }
 
-const ALL_PIECES: readonly TypePieceRequise[] = [
-  'cv',
-  'lettre',
-  'diplome',
-  'certificat',
-  'autre',
-];
+const ALL_PIECES: readonly TypePieceRequise[] = ['cv', 'lettre', 'diplome', 'certificat', 'autre'];
 
 function mapDraftPieces(rawPieces: readonly string[] | undefined): TypePieceRequise[] {
   if (!rawPieces || rawPieces.length === 0) return ['cv', 'lettre'];
@@ -81,9 +75,7 @@ function buildDefaultsFromDemande(
     );
   }
   if (latestVersion && latestVersion.langues_json.length > 0) {
-    const langStr = latestVersion.langues_json
-      .map((l) => `${l.langue} (${l.niveau})`)
-      .join(', ');
+    const langStr = latestVersion.langues_json.map((l) => `${l.langue} (${l.niveau})`).join(', ');
     qualLines.push(`Langues : ${langStr}.`);
   }
 
@@ -205,11 +197,19 @@ export function CreateOfferFromDemandeForm({
   }
 
   if (detailQuery.isPending) {
-    return <LoadingState label={`Chargement des critères validés de la demande #${String(demandeId)}…`} compact />;
+    return (
+      <LoadingState
+        label={`Chargement des critères validés de la demande #${String(demandeId)}…`}
+        compact
+      />
+    );
   }
 
   return (
-    <section className="drh-detail-card" aria-label={`Préparation d'offre — Demande #${String(demandeId)}`}>
+    <section
+      className="drh-detail-card"
+      aria-label={`Préparation d'offre — Demande #${String(demandeId)}`}
+    >
       <header className="drh-detail-card__head">
         <div>
           <p className="ai-card__eyebrow">

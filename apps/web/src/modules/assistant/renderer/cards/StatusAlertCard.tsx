@@ -94,7 +94,11 @@ export function StatusAlertCard({
               }}
             >
               <span>{choice}</span>
-              {selectedChoice === choice ? <CheckCircleIcon size={13} /> : <ArrowRightIcon size={13} />}
+              {selectedChoice === choice ? (
+                <CheckCircleIcon size={13} />
+              ) : (
+                <ArrowRightIcon size={13} />
+              )}
             </button>
           ))}
           {isAnswered || selectedChoice !== null ? (

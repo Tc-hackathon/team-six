@@ -219,8 +219,8 @@ export function GrillMeChatStudio({
                 <p className="grill-studio__answered-note" role="status">
                   <CheckCircleIcon size={13} />
                   <span>
-                    Réponse enregistrée — cette étape est verrouillée. Poursuivez dans le message
-                    le plus récent ci-dessous.
+                    Réponse enregistrée — cette étape est verrouillée. Poursuivez dans le message le
+                    plus récent ci-dessous.
                   </span>
                 </p>
               ) : null}
