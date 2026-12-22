@@ -81,7 +81,9 @@ export function CareersPage() {
   }
 
   return (
-    <div style={{ minHeight: '100vh', background: 'var(--bg-canvas)', color: 'var(--text-primary)' }}>
+    <div
+      style={{ minHeight: '100vh', background: 'var(--bg-canvas)', color: 'var(--text-primary)' }}
+    >
       <header
         style={{
           display: 'flex',
@@ -194,7 +196,9 @@ export function CareersPage() {
                         cursor: 'pointer',
                       }}
                     >
-                      <strong style={{ display: 'block', fontSize: '0.96rem', marginBottom: '0.25rem' }}>
+                      <strong
+                        style={{ display: 'block', fontSize: '0.96rem', marginBottom: '0.25rem' }}
+                      >
                         {offre.intitule}
                       </strong>
                       <span style={{ fontSize: '0.82rem', color: 'var(--text-secondary)' }}>
@@ -209,14 +213,20 @@ export function CareersPage() {
             {selectedOffre ? (
               <article
                 className="panel-card"
-                style={{ padding: '1.25rem', display: 'flex', flexDirection: 'column', gap: '1rem' }}
+                style={{
+                  padding: '1.25rem',
+                  display: 'flex',
+                  flexDirection: 'column',
+                  gap: '1rem',
+                }}
               >
                 <div>
                   <h2 style={{ margin: '0 0 0.25rem', fontSize: '1.3rem' }}>
                     {selectedOffre.intitule}
                   </h2>
                   <p style={{ margin: 0, color: 'var(--text-secondary)', fontSize: '0.9rem' }}>
-                    {selectedOffre.lieu} · Pièces requises : {selectedOffre.pieces_requises.join(', ')}
+                    {selectedOffre.lieu} · Pièces requises :{' '}
+                    {selectedOffre.pieces_requises.join(', ')}
                   </p>
                 </div>
 
@@ -241,7 +251,13 @@ export function CareersPage() {
                   </p>
                 </div>
 
-                <hr style={{ border: 0, borderTop: '1px solid var(--border-subtle)', margin: '0.25rem 0' }} />
+                <hr
+                  style={{
+                    border: 0,
+                    borderTop: '1px solid var(--border-subtle)',
+                    margin: '0.25rem 0',
+                  }}
+                />
 
                 <form
                   style={{ display: 'flex', flexDirection: 'column', gap: '0.75rem' }}
@@ -249,7 +265,15 @@ export function CareersPage() {
                     void handleApply(event);
                   }}
                 >
-                  <h3 style={{ fontSize: '1rem', margin: 0, display: 'flex', alignItems: 'center', gap: '0.45rem' }}>
+                  <h3
+                    style={{
+                      fontSize: '1rem',
+                      margin: 0,
+                      display: 'flex',
+                      alignItems: 'center',
+                      gap: '0.45rem',
+                    }}
+                  >
                     <FileTextIcon size={16} />
                     <span>Postuler à cette offre</span>
                   </h3>
@@ -345,7 +369,9 @@ export function CareersPage() {
                   ) : null}
 
                   <button type="submit" className="btn btn--primary" disabled={submitting}>
-                    <span>{submitting ? 'Envoi de la candidature…' : 'Envoyer ma candidature'}</span>
+                    <span>
+                      {submitting ? 'Envoi de la candidature…' : 'Envoyer ma candidature'}
+                    </span>
                     <ArrowRightIcon size={15} />
                   </button>
                 </form>

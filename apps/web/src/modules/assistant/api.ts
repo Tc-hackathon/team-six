@@ -64,11 +64,9 @@ export function fetchConversationDetail(
   conversationId: number,
   signal?: AbortSignal,
 ): Promise<ConversationDetailResponse> {
-  return apiGet(
-    `/assistant/conversations/${String(conversationId)}`,
-    conversationDetailSchema,
-    { signal },
-  );
+  return apiGet(`/assistant/conversations/${String(conversationId)}`, conversationDetailSchema, {
+    signal,
+  });
 }
 
 export const assistantQueryKeys = {

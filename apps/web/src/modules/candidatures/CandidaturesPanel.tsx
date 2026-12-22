@@ -195,7 +195,14 @@ export function CandidaturesPanel({ initialOffreId = null }: CandidaturesPanelPr
   return (
     <div className="drh-panel">
       <div className="drh-filter-field">
-        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '0.5rem' }}>
+        <div
+          style={{
+            display: 'flex',
+            justifyContent: 'space-between',
+            alignItems: 'center',
+            gap: '0.5rem',
+          }}
+        >
           <label htmlFor="rec-cand-offre-select">Offre active</label>
           {resolvedOffreId !== null ? (
             <button

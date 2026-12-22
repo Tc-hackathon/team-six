@@ -31,8 +31,7 @@ export function AddCandidatureModal({ offreId, onClose, onSuccess }: AddCandidat
       form.append('nom', nom.trim());
       form.append('prenom', prenom.trim());
       form.append('email', email.trim().toLowerCase());
-      const apiCanal =
-        canalSource === 'spontanee' ? 'PLATEFORME' : canalSource.toUpperCase();
+      const apiCanal = canalSource === 'spontanee' ? 'PLATEFORME' : canalSource.toUpperCase();
       form.append('canal_source', apiCanal);
       if (telephone.trim()) form.append('telephone', telephone.trim());
       if (cvFile) form.append('cv', cvFile);
@@ -81,7 +80,14 @@ export function AddCandidatureModal({ offreId, onClose, onSuccess }: AddCandidat
       aria-label="Ajouter une candidature manuellement"
       style={{ marginBottom: '0.75rem', border: '1.5px solid var(--accent)' }}
     >
-      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.6rem' }}>
+      <div
+        style={{
+          display: 'flex',
+          justifyContent: 'space-between',
+          alignItems: 'center',
+          marginBottom: '0.6rem',
+        }}
+      >
         <h3 className="panel-card__title" style={{ margin: 0 }}>
           Ajouter une candidature (Offre #{offreId})
         </h3>
@@ -139,7 +145,14 @@ export function AddCandidatureModal({ offreId, onClose, onSuccess }: AddCandidat
             }}
           />
         </div>
-        <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.5rem', alignItems: 'center' }}>
+        <div
+          style={{
+            display: 'grid',
+            gridTemplateColumns: '1fr 1fr',
+            gap: '0.5rem',
+            alignItems: 'center',
+          }}
+        >
           <select
             className="field__input"
             aria-label="Canal source"
@@ -148,11 +161,13 @@ export function AddCandidatureModal({ offreId, onClose, onSuccess }: AddCandidat
               setCanalSource(e.target.value as CanalSource);
             }}
           >
-            {(Object.entries(CANAL_SOURCE_LABELS) as [CanalSource, string][]).map(([val, label]) => (
-              <option key={val} value={val}>
-                {label}
-              </option>
-            ))}
+            {(Object.entries(CANAL_SOURCE_LABELS) as [CanalSource, string][]).map(
+              ([val, label]) => (
+                <option key={val} value={val}>
+                  {label}
+                </option>
+              ),
+            )}
           </select>
           <input
             type="file"

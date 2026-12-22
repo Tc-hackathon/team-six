@@ -360,7 +360,7 @@ def test_seed_demo_is_strictly_idempotent_and_supports_rag_index(tmp_path: Path)
                 "ines@doxa.dz",
                 "eval.interne@doxa.dz",
                 "mehdi@doxa.dz",
-                "sarah.benali@email.dz",
+                "sarah@example.com",
             ):
                 login_resp = client.post(
                     "/api/auth/login",

@@ -212,7 +212,12 @@ export function Sidebar({
             <button
               type="button"
               className="sidebar__user-card"
-              style={{ border: 'none', background: 'transparent', cursor: 'pointer', textAlign: 'left' }}
+              style={{
+                border: 'none',
+                background: 'transparent',
+                cursor: 'pointer',
+                textAlign: 'left',
+              }}
               title="Sécurité du compte et mot de passe"
               onClick={() => {
                 openPanel({

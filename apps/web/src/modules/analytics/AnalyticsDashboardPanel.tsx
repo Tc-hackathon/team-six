@@ -110,14 +110,18 @@ export function AnalyticsDashboardPanel() {
         }}
       >
         <div className="panel-card">
-          <span style={{ fontSize: '0.78rem', color: 'var(--text-secondary)' }}>Offres actives</span>
+          <span style={{ fontSize: '0.78rem', color: 'var(--text-secondary)' }}>
+            Offres actives
+          </span>
           <strong style={{ display: 'block', fontSize: '1.4rem' }}>
             {data.offres_actives} / {data.total_offres}
           </strong>
         </div>
         <div className="panel-card">
           <span style={{ fontSize: '0.78rem', color: 'var(--text-secondary)' }}>Candidatures</span>
-          <strong style={{ display: 'block', fontSize: '1.4rem' }}>{data.total_candidatures}</strong>
+          <strong style={{ display: 'block', fontSize: '1.4rem' }}>
+            {data.total_candidatures}
+          </strong>
         </div>
         <div className="panel-card">
           <span style={{ fontSize: '0.78rem', color: 'var(--text-secondary)' }}>
@@ -137,7 +141,10 @@ export function AnalyticsDashboardPanel() {
         </div>
       </div>
 
-      <div className="panel-card" style={{ display: 'flex', flexDirection: 'column', gap: '0.55rem' }}>
+      <div
+        className="panel-card"
+        style={{ display: 'flex', flexDirection: 'column', gap: '0.55rem' }}
+      >
         <h3 className="panel-card__title" style={{ margin: 0 }}>
           Performance par canal source
         </h3>
@@ -148,17 +155,36 @@ export function AnalyticsDashboardPanel() {
         ) : (
           data.par_canal.map((item) => {
             const pct = Math.round((item.total / maxChannel) * 100);
-            const conv = item.total > 0 ? Math.round((item.preselectionnees / item.total) * 100) : 0;
+            const conv =
+              item.total > 0 ? Math.round((item.preselectionnees / item.total) * 100) : 0;
             return (
-              <div key={item.canal_source} style={{ display: 'flex', flexDirection: 'column', gap: '0.2rem' }}>
-                <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.82rem' }}>
+              <div
+                key={item.canal_source}
+                style={{ display: 'flex', flexDirection: 'column', gap: '0.2rem' }}
+              >
+                <div
+                  style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.82rem' }}
+                >
                   <strong>{item.canal_source}</strong>
                   <span>
                     {item.total} reçues · {conv}% présélection ({item.retenues} retenues)
                   </span>
                 </div>
-                <div style={{ height: '6px', background: 'var(--bg-subtle)', borderRadius: '99px', overflow: 'hidden' }}>
-                  <div style={{ width: `${String(pct)}%`, height: '100%', background: 'var(--accent)' }} />
+                <div
+                  style={{
+                    height: '6px',
+                    background: 'var(--bg-subtle)',
+                    borderRadius: '99px',
+                    overflow: 'hidden',
+                  }}
+                >
+                  <div
+                    style={{
+                      width: `${String(pct)}%`,
+                      height: '100%',
+                      background: 'var(--accent)',
+                    }}
+                  />
                 </div>
               </div>
             );
@@ -166,11 +192,24 @@ export function AnalyticsDashboardPanel() {
         )}
       </div>
 
-      <div className="panel-card" style={{ display: 'flex', flexDirection: 'column', gap: '0.5rem' }}>
+      <div
+        className="panel-card"
+        style={{ display: 'flex', flexDirection: 'column', gap: '0.5rem' }}
+      >
         <h3 className="panel-card__title" style={{ margin: 0 }}>
           Volume par département
         </h3>
-        <ul style={{ listStyle: 'none', padding: 0, margin: 0, display: 'flex', flexDirection: 'column', gap: '0.35rem', fontSize: '0.84rem' }}>
+        <ul
+          style={{
+            listStyle: 'none',
+            padding: 0,
+            margin: 0,
+            display: 'flex',
+            flexDirection: 'column',
+            gap: '0.35rem',
+            fontSize: '0.84rem',
+          }}
+        >
           {data.par_departement.map((dept) => (
             <li
               key={dept.department_nom}
@@ -191,7 +230,10 @@ export function AnalyticsDashboardPanel() {
         </ul>
       </div>
 
-      <div className="panel-card" style={{ display: 'flex', flexDirection: 'column', gap: '0.55rem' }}>
+      <div
+        className="panel-card"
+        style={{ display: 'flex', flexDirection: 'column', gap: '0.55rem' }}
+      >
         <h3 className="panel-card__title" style={{ margin: 0 }}>
           Exports Excel / CSV sécurisés
         </h3>

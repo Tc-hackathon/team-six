@@ -24,7 +24,9 @@ export function AccountSecurityPanel() {
     setSuccess(null);
 
     if (newPassword.length < 10) {
-      setError('Le nouveau mot de passe doit contenir au moins 10 caractères (lettres + chiffres).');
+      setError(
+        'Le nouveau mot de passe doit contenir au moins 10 caractères (lettres + chiffres).',
+      );
       return;
     }
     if (newPassword !== confirmPassword) {

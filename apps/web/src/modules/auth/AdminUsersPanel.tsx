@@ -202,7 +202,10 @@ export function AdminUsersPanel() {
       </div>
 
       {feedback ? (
-        <p role="status" style={{ fontSize: '0.85rem', color: 'var(--status-success-fg)', margin: 0 }}>
+        <p
+          role="status"
+          style={{ fontSize: '0.85rem', color: 'var(--status-success-fg)', margin: 0 }}
+        >
           {feedback}
         </p>
       ) : null}
@@ -301,7 +304,10 @@ export function AdminUsersPanel() {
             </button>
           </form>
 
-          <div className="panel-card" style={{ display: 'flex', flexDirection: 'column', gap: '0.65rem' }}>
+          <div
+            className="panel-card"
+            style={{ display: 'flex', flexDirection: 'column', gap: '0.65rem' }}
+          >
             <div style={{ display: 'flex', gap: '0.5rem' }}>
               <input
                 type="search"
@@ -341,7 +347,16 @@ export function AdminUsersPanel() {
               />
             ) : null}
 
-            <ul style={{ listStyle: 'none', padding: 0, margin: 0, display: 'flex', flexDirection: 'column', gap: '0.5rem' }}>
+            <ul
+              style={{
+                listStyle: 'none',
+                padding: 0,
+                margin: 0,
+                display: 'flex',
+                flexDirection: 'column',
+                gap: '0.5rem',
+              }}
+            >
               {(usersQuery.data?.items ?? []).map((item) => {
                 const isSelf = item.id === currentUser?.id;
                 return (
@@ -357,7 +372,14 @@ export function AdminUsersPanel() {
                       opacity: item.actif ? 1 : 0.65,
                     }}
                   >
-                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '0.5rem' }}>
+                    <div
+                      style={{
+                        display: 'flex',
+                        justifyContent: 'space-between',
+                        alignItems: 'center',
+                        gap: '0.5rem',
+                      }}
+                    >
                       <div>
                         <strong style={{ fontSize: '0.9rem' }}>
                           {item.prenom} {item.nom}
@@ -368,10 +390,21 @@ export function AdminUsersPanel() {
                       </div>
                       <span className="topbar__role-pill">{ROLE_LABELS[item.role]}</span>
                     </div>
-                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: '0.78rem', color: 'var(--text-secondary)' }}>
+                    <div
+                      style={{
+                        display: 'flex',
+                        justifyContent: 'space-between',
+                        alignItems: 'center',
+                        fontSize: '0.78rem',
+                        color: 'var(--text-secondary)',
+                      }}
+                    >
                       <span>
-                        {item.department_id ? (deptNameById.get(item.department_id) ?? `Dép. #${String(item.department_id)}`) : 'Transverse'} ·{' '}
-                        {item.actif ? 'Actif' : 'Désactivé'}
+                        {item.department_id
+                          ? (deptNameById.get(item.department_id) ??
+                            `Dép. #${String(item.department_id)}`)
+                          : 'Transverse'}{' '}
+                        · {item.actif ? 'Actif' : 'Désactivé'}
                       </span>
                       <div style={{ display: 'flex', gap: '0.35rem' }}>
                         <button
@@ -429,12 +462,33 @@ export function AdminUsersPanel() {
                 setDeptLanguages(e.target.value);
               }}
             />
-            <button type="submit" className="btn btn--primary btn--sm" disabled={createDeptMutation.isPending}>
+            <button
+              type="submit"
+              className="btn btn--primary btn--sm"
+              disabled={createDeptMutation.isPending}
+            >
               Ajouter le département
             </button>
-            <ul style={{ listStyle: 'none', padding: 0, margin: '0.4rem 0 0', display: 'flex', flexDirection: 'column', gap: '0.3rem', fontSize: '0.85rem' }}>
+            <ul
+              style={{
+                listStyle: 'none',
+                padding: 0,
+                margin: '0.4rem 0 0',
+                display: 'flex',
+                flexDirection: 'column',
+                gap: '0.3rem',
+                fontSize: '0.85rem',
+              }}
+            >
               {departments.map((d) => (
-                <li key={d.id} style={{ padding: '0.35rem 0.5rem', background: 'var(--bg-subtle)', borderRadius: '6px' }}>
+                <li
+                  key={d.id}
+                  style={{
+                    padding: '0.35rem 0.5rem',
+                    background: 'var(--bg-subtle)',
+                    borderRadius: '6px',
+                  }}
+                >
                   <strong>{d.nom}</strong>
                   {d.langues_defaut.length > 0 ? ` — ${d.langues_defaut.join(', ')}` : ''}
                 </li>
@@ -471,7 +525,11 @@ export function AdminUsersPanel() {
                 }}
               />
             </div>
-            <button type="submit" className="btn btn--primary btn--sm" disabled={createCompMutation.isPending}>
+            <button
+              type="submit"
+              className="btn btn--primary btn--sm"
+              disabled={createCompMutation.isPending}
+            >
               Ajouter la compétence
             </button>
             <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.35rem', marginTop: '0.3rem' }}>

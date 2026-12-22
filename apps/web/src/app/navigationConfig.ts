@@ -199,8 +199,7 @@ const PANELS: Readonly<Record<string, SidebarPanelItem>> = {
     kind: 'analytics-dashboard',
     label: 'Pilotage & KPI',
     subtitle: 'Indicateurs recrutement et exports CSV',
-    description:
-      'Suivez vos délais de recrutement, conversions par canal et exportez vos données.',
+    description: 'Suivez vos délais de recrutement, conversions par canal et exportez vos données.',
     icon: TableIcon,
     ownerTag: 'KPI',
   },
