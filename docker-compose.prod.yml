@@ -1,5 +1,5 @@
 # Stack Docker Compose de production (validation locale ou déploiement conteneurisé).
-# Aucun Mailpit, aucun compte de démo : configurez .env avec des secrets de production.
+# Aucun compte de démo : configurez .env avec des secrets de production (JWT_SECRET >= 32 car.).
 name: doxa-recrutement-prod
 
 services:
@@ -7,7 +7,7 @@ services:
     image: pgvector/pgvector:0.8.1-pg17
     restart: unless-stopped
     environment:
-      POSTGRES_USER: ${POSTGRES_USER:?POSTGRES_USER requis}
+      POSTGRES_USER: ${POSTGRES_USER:-doxa}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD requis}
       POSTGRES_DB: ${POSTGRES_DB:-doxa_recrutement}
     volumes:
@@ -30,13 +30,15 @@ services:
       APP_ENV: production
       RUN_MIGRATIONS_ON_START: "true"
       WEB_CONCURRENCY: ${WEB_CONCURRENCY:-2}
-      DATABASE_URL: postgresql+psycopg://${POSTGRES_USER}:${POSTGRES_PASSWORD}@db:5432/${POSTGRES_DB:-doxa_recrutement}
+      DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-doxa}:${POSTGRES_PASSWORD}@db:5432/${POSTGRES_DB:-doxa_recrutement}
       JWT_SECRET: ${JWT_SECRET:?JWT_SECRET (>=32 chars) requis en production}
       COOKIE_SECURE: ${COOKIE_SECURE:-true}
-      CORS_ORIGINS: ${CORS_ORIGINS:?CORS_ORIGINS requis}
-      APP_PUBLIC_BASE_URL: ${APP_PUBLIC_BASE_URL:?APP_PUBLIC_BASE_URL requis}
+      CORS_ORIGINS: ${CORS_ORIGINS:-http://localhost:8080}
+      APP_PUBLIC_BASE_URL: ${APP_PUBLIC_BASE_URL:-http://localhost:8080}
       DOCUMENT_STORAGE_DIR: /var/data/documents
-      SMTP_HOST: ${SMTP_HOST:?SMTP_HOST requis}
+      RESEND_API_KEY: ${RESEND_API_KEY:-}
+      RESEND_FROM_EMAIL: ${RESEND_FROM_EMAIL:-Doxa Recrutement <onboarding@resend.dev>}
+      SMTP_HOST: ${SMTP_HOST:-}
       SMTP_PORT: ${SMTP_PORT:-587}
       SMTP_USER: ${SMTP_USER:-}
       SMTP_PASSWORD: ${SMTP_PASSWORD:-}
@@ -48,6 +50,10 @@ services:
       LLM_FAST_MODEL: ${LLM_FAST_MODEL:-ai-grid/Qwen/Qwen4-35B-A3B}
       LLM_SMART_MODEL: ${LLM_SMART_MODEL:-ai-grid/Qwen/Qwen4-35B-A3B}
       LLM_EMBEDDING_MODEL: ${LLM_EMBEDDING_MODEL:-local_hash}
+      ADMIN_EMAIL: ${ADMIN_EMAIL:-}
+      ADMIN_PASSWORD: ${ADMIN_PASSWORD:-}
+      ADMIN_NOM: ${ADMIN_NOM:-Administrateur}
+      ADMIN_PRENOM: ${ADMIN_PRENOM:-Doxa}
     volumes:
       - documents-prod-data:/var/data/documents
     healthcheck:
