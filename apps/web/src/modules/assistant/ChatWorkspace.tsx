@@ -12,7 +12,6 @@ import { ApiError } from '@/shared/api/http';
 import {
   type PanelKind,
   clearPendingChatPrompt,
-  openPanel,
   setActiveOffreContext,
   usePanelState,
 } from '@/shared/panelStore';
@@ -47,6 +46,14 @@ export interface WorkspacePanelShortcut {
   kind: PanelKind;
   label: string;
   subtitle: string;
+  icon: ComponentType<{ size?: number; className?: string }>;
+}
+
+export interface ChatFeatureSuggestion {
+  id: string;
+  title: string;
+  subtitle: string;
+  prompt: string;
   icon: ComponentType<{ size?: number; className?: string }>;
 }
 
@@ -223,7 +230,8 @@ export interface ChatWorkspaceProps {
   user: User;
   tagline: string;
   composerPlaceholder: string;
-  panels: readonly WorkspacePanelShortcut[];
+  panels?: readonly WorkspacePanelShortcut[];
+  suggestions?: readonly ChatFeatureSuggestion[];
   samplePrompts: readonly string[];
   activeThread: ChatConversationThread | null;
   onCreateThread: (thread: ChatConversationThread) => void;
@@ -237,7 +245,7 @@ export function ChatWorkspace({
   user,
   tagline,
   composerPlaceholder,
-  panels,
+  suggestions = [],
   samplePrompts,
   activeThread,
   onCreateThread,
@@ -273,16 +281,6 @@ export function ChatWorkspace({
       endNode.scrollIntoView({ behavior: 'smooth' });
     }
   }, [activeThread, chatMutation.isPending]);
-
-  function handleQuickOpenPanel(panel: WorkspacePanelShortcut) {
-    openPanel({
-      id: panel.id,
-      kind: panel.kind,
-      title: panel.label,
-      subtitle: panel.subtitle,
-      payload: { origine: 'carte_chat' },
-    });
-  }
 
   function submitMessage(rawText: string) {
     const text = rawText.trim();
@@ -414,49 +412,57 @@ export function ChatWorkspace({
               <h1 className="chat-welcome__title">Bonjour, {user.prenom}</h1>
               <p className="chat-welcome__subtitle">{tagline}</p>
 
-              <div className="chat-quick-grid" aria-label="Raccourcis d’espaces">
-                {panels.map((panel) => {
-                  const Icon = panel.icon;
-                  return (
-                    <button
-                      key={panel.id}
-                      type="button"
-                      className="chat-quick-card"
-                      onClick={() => {
-                        handleQuickOpenPanel(panel);
-                      }}
-                    >
-                      <span className="chat-quick-card__icon">
-                        <Icon size={16} />
-                      </span>
-                      <span className="chat-quick-card__body">
-                        <span className="chat-quick-card__title">{panel.label}</span>
-                        <span className="chat-quick-card__subtitle">{panel.subtitle}</span>
-                      </span>
-                      <ArrowRightIcon size={14} className="chat-quick-card__arrow" />
-                    </button>
-                  );
-                })}
-              </div>
-
-              <div className="chat-prompts">
-                <p className="chat-prompts__label">Actions rapides pour votre rôle</p>
-                <div className="chat-prompts__list">
-                  {samplePrompts.map((prompt) => (
-                    <button
-                      key={prompt}
-                      type="button"
-                      className="chat-prompt-chip"
-                      disabled={chatMutation.isPending}
-                      onClick={() => {
-                        submitMessage(prompt);
-                      }}
-                    >
-                      {prompt}
-                    </button>
-                  ))}
+              {suggestions.length > 0 ? (
+                <div
+                  className="chat-quick-grid"
+                  aria-label="Suggestions de fonctionnalités du chat"
+                >
+                  {suggestions.map((suggestion) => {
+                    const Icon = suggestion.icon;
+                    return (
+                      <button
+                        key={suggestion.id}
+                        type="button"
+                        className="chat-quick-card"
+                        disabled={chatMutation.isPending}
+                        onClick={() => {
+                          submitMessage(suggestion.prompt);
+                        }}
+                      >
+                        <span className="chat-quick-card__icon">
+                          <Icon size={16} />
+                        </span>
+                        <span className="chat-quick-card__body">
+                          <span className="chat-quick-card__title">{suggestion.title}</span>
+                          <span className="chat-quick-card__subtitle">{suggestion.subtitle}</span>
+                        </span>
+                        <ArrowRightIcon size={14} className="chat-quick-card__arrow" />
+                      </button>
+                    );
+                  })}
                 </div>
-              </div>
+              ) : null}
+
+              {samplePrompts.length > 0 && suggestions.length === 0 ? (
+                <div className="chat-prompts">
+                  <p className="chat-prompts__label">Suggestions de questions pour votre rôle</p>
+                  <div className="chat-prompts__list">
+                    {samplePrompts.map((prompt) => (
+                      <button
+                        key={prompt}
+                        type="button"
+                        className="chat-prompt-chip"
+                        disabled={chatMutation.isPending}
+                        onClick={() => {
+                          submitMessage(prompt);
+                        }}
+                      >
+                        {prompt}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              ) : null}
             </section>
           ) : (
             <div className="chat-messages" role="log" aria-live="polite">

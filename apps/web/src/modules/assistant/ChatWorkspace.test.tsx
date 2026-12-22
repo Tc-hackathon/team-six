@@ -148,6 +148,8 @@ describe('ChatWorkspace (FE-08)', () => {
       offre_id: 14,
       message: 'Quels candidats maîtrisent Power BI en contexte bancaire ?',
     });
+    // Les raccourcis de fenêtres de la sidebar ne doivent pas être dupliqués dans l'accueil du chat
+    expect(screen.queryByRole('button', { name: /Mes offres/i })).not.toBeInTheDocument();
 
     // Test feedback négatif avec correction
     fireEvent.click(screen.getByRole('button', { name: 'Réponse à améliorer' }));

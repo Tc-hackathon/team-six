@@ -1,5 +1,6 @@
 export {
   type ChatConversationThread,
+  type ChatFeatureSuggestion,
   type ChatTurnMessage,
   ChatWorkspace,
   type ChatWorkspaceProps,

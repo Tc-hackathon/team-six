@@ -243,7 +243,7 @@ function AuthenticatedShell({ user, onLogout }: AuthenticatedShellProps) {
           user={user}
           tagline={workspace.tagline}
           composerPlaceholder={workspace.composerPlaceholder}
-          panels={workspace.panels}
+          suggestions={workspace.chatSuggestions}
           samplePrompts={workspace.samplePrompts}
           activeThread={activeThread}
           onCreateThread={handleCreateThread}
