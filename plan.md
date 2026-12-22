@@ -51,6 +51,10 @@ Légende : `[x]` fusionnée, `[~]` en cours ou en revue, `[ ]` à faire. Binôme
 - [ ] **22 - Authentification réelle** [backend + frontend] : connexion par email et mot de passe (argon2id, JWT 15 min + refresh en cookie), droits vérifiés côté serveur (RG-31). *Phase critique sécurité.*
 - [ ] **23 - Portail candidat** [backend + frontend] : le candidat se connecte par lien magique et confirme ou déplace son entretien (EF-C1 à EF-C4).
 
+## Déploiement
+
+- [~] **24 - Production sur Fly.io** [backend] : l'application répond sur Fly.io avec une base Supabase. Branche `phase/deploy-fly`.
+
 ## Phase finale
 
 - [ ] **final - Durcissement et remise** : régression complète, sécurité sur toute la surface, performance contre les cibles du `spec.md`, suppression du bouchon d'authentification, test sur un clone neuf. Branche `phase/final-hardening`.

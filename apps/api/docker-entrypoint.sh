@@ -1,6 +1,16 @@
 #!/bin/sh
 set -eu
 
+# Un volume Cloud fraîchement monté peut appartenir à root : on en donne l'accès à `app`,
+# puis on abandonne définitivement les privilèges root avant toute autre commande.
+if [ "$(id -u)" = "0" ]; then
+  STORAGE_DIR="${DOCUMENT_STORAGE_DIR:-/var/data/documents}"
+  mkdir -p "$STORAGE_DIR"
+  chown app:app "$STORAGE_DIR"
+  export HOME=/home/app
+  exec setpriv --reuid=app --regid=app --init-groups --no-new-privs "$0" "$@"
+fi
+
 if [ "${RUN_MIGRATIONS_ON_START:-false}" = "true" ]; then
   echo "[doxa-api] Exécution des migrations Alembic..."
   alembic upgrade head

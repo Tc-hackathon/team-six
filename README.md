@@ -43,6 +43,20 @@ flowchart TB
 
 Chaque module contient `router.py` (HTTP), `service.py` (règles métier), `models.py` (tables) et `schemas.py` (contrats). Les routeurs sont déjà déclarés dans `modules/__init__.py` : ajouter un endpoint ne touche que le dossier de son module.
 
+### Production
+
+```mermaid
+flowchart LR
+  U[Navigateur] --> W[Fly.io Francfort<br/>front nginx, relaie /api]
+  W -->|HTTPS| F[Fly.io Francfort<br/>API, 1 machine]
+  F -->|TLS, IPv6| DB[(Supabase<br/>PostgreSQL 17 + pgvector)]
+  F --> V[(Volume Fly<br/>documents privés)]
+  F --> LLM[Fournisseur LLM]
+  F --> MAIL[Resend ou SMTP]
+```
+
+Procédure complète : [DEPLOYMENT.md](DEPLOYMENT.md).
+
 ### Processus métier
 
 ```mermaid

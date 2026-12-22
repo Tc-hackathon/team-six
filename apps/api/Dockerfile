@@ -18,6 +18,6 @@ COPY --chown=app:app migrations ./migrations
 COPY --chown=app:app docker-entrypoint.sh ./docker-entrypoint.sh
 RUN sed -i 's/\r$//' /app/docker-entrypoint.sh && chmod +x /app/docker-entrypoint.sh
 ENV PATH="/app/.venv/bin:$PATH" PYTHONUNBUFFERED=1 APP_ENV=production PORT=8000 WEB_CONCURRENCY=2 DOCUMENT_STORAGE_DIR=/var/data/documents
-USER app
+# Démarre en root uniquement pour préparer le volume ; l'entrypoint bascule sur `app` (uid 10001).
 EXPOSE 8000
 ENTRYPOINT ["/app/docker-entrypoint.sh"]

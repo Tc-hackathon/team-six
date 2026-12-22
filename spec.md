@@ -12,7 +12,7 @@ Source de vérité du projet. Toute évolution passe par une pull request sur ce
   - Qualité : ruff, mypy strict, pytest (API) ; ESLint strict typé, Prettier, Vitest, Testing Library (web).
 - **Architecture :** monorepo, monolithe modulaire. Une API découpée en modules métier (`auth`, `organisation`, `demandes`, `offres`, `candidatures`, `documents`, `entretiens`, `evaluations`, `decisions`, `notifications`, `audit`, `assistant`), un front SPA dont les modules reprennent ce découpage. Un module n'importe jamais les modèles d'un autre : il passe par son service.
 - **Language & Layout :** interface en français, LTR. Police et système visuel définis par le binôme UI/UX.
-- **Platform :** application web (navigateur desktop en priorité). PostgreSQL et Mailpit dans Docker Compose ; API et front en natif pour le développement. Images Docker de production pour l'API (Python slim, non-root) et le front (nginx non privilégié), publiées sur GHCR.
+- **Platform :** application web (navigateur desktop en priorité). PostgreSQL et Mailpit dans Docker Compose ; API et front en natif pour le développement. Images Docker de production pour l'API (Python slim, non-root) et le front (nginx non privilégié), publiées sur GHCR. Production : API et front sur Fly.io (Francfort, une seule machine pour l'API) avec PostgreSQL 17 sur Supabase et un volume Fly pour les documents.
 - **Performance targets :** voir la section Performance (à confirmer avec le reste du grill).
 - **Mode :** collaborative
 - **Constraints :**

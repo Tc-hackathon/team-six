@@ -1,0 +1,44 @@
+# Déploiement Fly.io de l'API (procédure : DEPLOYMENT.md, section 3).
+app = "doxa-recrutement-api"
+primary_region = "fra"
+
+[build]
+  dockerfile = "Dockerfile"
+
+[env]
+  APP_ENV = "production"
+  PORT = "8000"
+  # État en mémoire (LangGraph, rate limiting) : un seul worker et une seule machine.
+  WEB_CONCURRENCY = "1"
+  RUN_MIGRATIONS_ON_START = "true"
+  COOKIE_SECURE = "true"
+  RATE_LIMIT_ENABLED = "true"
+  # Chaîne : front Fly + nginx + API Fly (voir DEPLOYMENT.md, section 3.3).
+  TRUSTED_PROXY_HOPS = "5"
+  OBJECT_STORAGE_BACKEND = "local"
+  DOCUMENT_STORAGE_DIR = "/var/data/documents"
+  LLM_PROVIDER = "openai_compatible"
+  LLM_FAST_MODEL = "ai-grid/Qwen/Qwen4-35B-A3B"
+  LLM_SMART_MODEL = "ai-grid/Qwen/Qwen4-35B-A3B"
+  LLM_EMBEDDING_MODEL = "local_hash"
+
+[[mounts]]
+  source = "doxa_documents"
+  destination = "/var/data/documents"
+
+[http_service]
+  internal_port = 8000
+  force_https = true
+  auto_stop_machines = "off"
+  auto_start_machines = false
+
+  [[http_service.checks]]
+    method = "GET"
+    path = "/api/health"
+    interval = "30s"
+    timeout = "5s"
+    grace_period = "60s"
+
+[[vm]]
+  size = "shared-cpu-1x"
+  memory = "1gb"
