@@ -370,6 +370,20 @@ def update_department(
     return _to_department_read(dept)
 
 
+def get_or_create_department_by_name(session: Session, nom: str) -> int:
+    """Service public : résout (ou crée) un département par nom et retourne son `id`."""
+    cleaned = nom.strip()
+    existing = session.exec(
+        select(Department).where(func.lower(Department.nom) == cleaned.lower())
+    ).first()
+    if existing is not None and existing.id is not None:
+        return existing.id
+    dept = Department(nom=cleaned, langues_defaut=["Français"], criteres_defaut=[])
+    session.add(dept)
+    session.flush()
+    return _require_id(dept.id, "department")
+
+
 def list_competences(session: Session) -> list[CompetenceRead]:
     rows = session.exec(select(Competence).order_by(col(Competence.libelle))).all()
     return [

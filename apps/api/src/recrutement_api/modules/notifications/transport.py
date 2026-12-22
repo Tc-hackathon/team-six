@@ -78,6 +78,12 @@ class ResendEmailTransport:
                     detail = payload["message"]
             except ValueError:
                 logger.debug("Réponse d'erreur Resend non JSON (HTTP %s).", response.status_code)
+            if response.status_code == 403 and "only send testing emails" in detail.lower():
+                raise RuntimeError(
+                    "Resend est en mode test (expéditeur onboarding@resend.dev limité à l'adresse "
+                    "propriétaire du compte Resend). Pour envoyer à tout collaborateur, vérifiez "
+                    "votre domaine sur resend.com/domains et configurez RESEND_FROM_EMAIL."
+                )
             raise RuntimeError(f"Resend HTTP {response.status_code} : {detail}")
 
 

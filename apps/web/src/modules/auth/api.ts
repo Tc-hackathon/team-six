@@ -43,6 +43,7 @@ export const messageResponseSchema = z.object({
 export const adminUserCreatedSchema = userReadSchema.extend({
   email_sent: z.boolean().default(false),
   email_error: z.string().nullable().optional(),
+  temporary_password: z.string().nullable().optional(),
 });
 
 export type AdminUserCreated = z.infer<typeof adminUserCreatedSchema>;
@@ -169,6 +170,7 @@ export function createAdminUser(payload: {
   prenom: string;
   role: UserRole;
   department_id?: number | null;
+  department_name?: string | null;
   password?: string;
   send_invitation_email?: boolean;
 }): Promise<AdminUserCreated> {

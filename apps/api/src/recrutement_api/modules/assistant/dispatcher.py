@@ -9,11 +9,15 @@ de modèles ORM d'un autre module.
 from __future__ import annotations
 
 import logging
+import re
+import unicodedata
 from collections.abc import Sequence
 from datetime import UTC, datetime, timedelta
 from typing import Any, Literal, cast
 
+from langchain_core.messages import HumanMessage, SystemMessage
 from langchain_core.runnables import RunnableConfig
+from pydantic import BaseModel, Field
 from sqlmodel import Session
 
 from recrutement_api.modules.assistant.checkpointer import get_checkpointer
@@ -1309,6 +1313,425 @@ def _map_a4_ui_blocks(
     return [card.model_dump(mode="json")]
 
 
+class _DirectInterviewIntent(BaseModel):
+    """Extraction structurée d'une demande de création d'entretien depuis le chat."""
+
+    candidature_id: int | None = Field(
+        default=None, description="ID numérique de candidature si cité"
+    )
+    candidate_name: str | None = Field(
+        default=None, description="Nom ou prénom du candidat mentionné"
+    )
+    interview_type: Literal["RH", "TECHNIQUE", "MANAGER", "TEST", "MISE_EN_SITUATION"] = Field(
+        default="TECHNIQUE"
+    )
+    date_iso: str | None = Field(
+        default=None, description="Date au format YYYY-MM-DD (résoudre demain/lundi/etc.)"
+    )
+    start_time: str | None = Field(default=None, description="Heure de début au format HH:MM (24h)")
+    duration_minutes: int = Field(default=60, ge=15, le=240)
+    modalite: Literal["visio", "presentiel"] = Field(default="visio")
+    location_or_link: str | None = Field(default=None)
+    notes: str | None = Field(default=None)
+
+
+_INTERVIEW_CREATE_VERBS: tuple[str, ...] = (
+    "inserer un entretien",
+    "insere un entretien",
+    "creer un entretien",
+    "cree un entretien",
+    "ajouter un entretien",
+    "ajoute un entretien",
+    "planifier un entretien",
+    "planifie un entretien",
+    "programmer un entretien",
+    "programme un entretien",
+    "mettre en entretien",
+    "mets en entretien",
+    "convoquer en entretien",
+    "fixer un entretien",
+    "fixe un entretien",
+)
+
+
+def _normalize_plain(value: str) -> str:
+    decomposed = unicodedata.normalize("NFKD", value.lower())
+    stripped = "".join(ch for ch in decomposed if not unicodedata.combining(ch))
+    return re.sub(r"\s+", " ", stripped).strip()
+
+
+def _is_direct_interview_creation_request(message: str) -> bool:
+    norm = _normalize_plain(message)
+    if any(verb in norm for verb in _INTERVIEW_CREATE_VERBS):
+        return True
+    has_action = any(
+        token in norm
+        for token in (
+            "insere",
+            "inserer",
+            "planifie",
+            "planifier",
+            "cree",
+            "creer",
+            "ajoute",
+            "programme",
+            "fixe",
+        )
+    )
+    has_interview = "entretien" in norm
+    has_time_or_person = bool(
+        re.search(
+            r"\b\d{1,2}\s*[h:]\s*\d{0,2}\b|\b\d{4}-\d{2}-\d{2}\b|demain|lundi|mardi|mercredi|jeudi|vendredi|avec\s+\w+|pour\s+\w+",
+            norm,
+        )
+    )
+    return has_action and has_interview and has_time_or_person
+
+
+def _collect_accessible_candidatures_summary(
+    session: Session,
+    auth_user: AuthenticatedUser,
+    *,
+    explicit_offre_id: int | None = None,
+) -> list[dict[str, Any]]:
+    results: list[dict[str, Any]] = []
+    try:
+        offres_page = list_offres(session, auth_user, limit=15, offset=0)
+    except Exception:
+        return results
+
+    target_offres = (
+        [o for o in offres_page.items if o.id == explicit_offre_id]
+        if explicit_offre_id is not None
+        else list(offres_page.items)
+    )
+    for offre in target_offres:
+        try:
+            cands = list_offre_candidatures(session, offre_id=offre.id, page=1, page_size=50)
+        except Exception:
+            logger.debug("Candidatures indisponibles pour offre_id=%s", offre.id)
+            continue
+        for item in cands.items:
+            results.append(
+                {
+                    "candidature_id": item.id,
+                    "offre_id": offre.id,
+                    "offre_intitule": offre.intitule_courant,
+                    "full_name": f"{item.candidat.prenom} {item.candidat.nom}".strip(),
+                    "email": item.candidat.email,
+                    "statut": item.statut.value,
+                }
+            )
+    return results
+
+
+def _try_create_interview_from_chat(
+    session: Session,
+    *,
+    auth_user: AuthenticatedUser,
+    message: str,
+    explicit_offre_id: int | None,
+    explicit_candidature_id: int | None,
+    llm_smart: StructuredChatModel | None,
+) -> dict[str, Any] | None:
+    """Crée un vrai entretien en base depuis une demande naturelle dans le chat."""
+    if not _is_direct_interview_creation_request(message):
+        return None
+    if auth_user.role not in (UserRole.ADMIN, UserRole.EVALUATEUR_INTERNE):
+        return {
+            "reply_status": "FORBIDDEN",
+            "reply_message": (
+                "La création directe d'un entretien est réservée aux rôles Évaluateur interne "
+                "et Administrateur. Vous pouvez toutefois consulter le planning ou solliciter "
+                "l'équipe d'évaluation."
+            ),
+            "open_panel": None,
+            "ui_blocks": [],
+        }
+
+    now_utc = datetime.now(UTC)
+    parsed: _DirectInterviewIntent | None = None
+    if llm_smart is not None:
+        try:
+            structured = llm_smart.with_structured_output(_DirectInterviewIntent)
+            raw = structured.invoke(
+                [
+                    SystemMessage(
+                        content=(
+                            "Tu extrais les paramètres d'un entretien à créer à partir "
+                            "d'un message en français. Aujourd'hui nous sommes le "
+                            f"{now_utc.strftime('%Y-%m-%d')} ({now_utc.strftime('%A')}). "
+                            "Résous les dates relatives (ex. demain) "
+                            "au format YYYY-MM-DD. Ne devine pas une heure ou un candidat absents."
+                        )
+                    ),
+                    HumanMessage(content=message),
+                ]
+            )
+            if isinstance(raw, _DirectInterviewIntent):
+                parsed = raw
+        except Exception:
+            logger.debug("Extraction structurée d'entretien échouée", exc_info=True)
+
+    if parsed is None:
+        parsed = _DirectInterviewIntent()
+
+    cands = _collect_accessible_candidatures_summary(
+        session, auth_user, explicit_offre_id=explicit_offre_id
+    )
+    matched: dict[str, Any] | None = None
+    target_cid = explicit_candidature_id or parsed.candidature_id
+    if target_cid is not None:
+        matched = next((c for c in cands if c["candidature_id"] == target_cid), None)
+    if matched is None and parsed.candidate_name:
+        needle = _normalize_plain(parsed.candidate_name)
+        matches = [
+            c
+            for c in cands
+            if needle in _normalize_plain(str(c["full_name"]))
+            or needle in _normalize_plain(str(c["email"]))
+        ]
+        if len(matches) == 1:
+            matched = matches[0]
+        elif len(matches) > 1:
+            choices_txt = "\n".join(
+                f"- **{m['full_name']}** (dossier #{m['candidature_id']} · {m['offre_intitule']})"
+                for m in matches[:5]
+            )
+            return {
+                "reply_status": "CLARIFICATION_REQUIRED",
+                "reply_message": (
+                    "Plusieurs dossiers correspondent à ce nom. Lequel souhaitez-vous planifier ?\n"
+                    f"{choices_txt}"
+                ),
+                "open_panel": None,
+                "ui_blocks": [],
+            }
+
+    if matched is None:
+        if not cands:
+            return {
+                "reply_status": "MISSING_PARAMETER",
+                "reply_message": (
+                    "Aucune candidature n'est encore enregistrée sur vos offres actives. "
+                    "Ajoutez d'abord une candidature (via le Portail Carrières `/carrieres` ou "
+                    "l'espace « Candidatures »), puis je pourrai planifier son entretien "
+                    "directement depuis cette conversation."
+                ),
+                "open_panel": OpenPanelDirective(
+                    panel_id="candidatures_kanban",
+                    params={},
+                    title="Candidatures",
+                ).model_dump(mode="json"),
+                "ui_blocks": [],
+            }
+        sample_list = "\n".join(
+            f"- **{c['full_name']}** (dossier #{c['candidature_id']} · "
+            f"{c['offre_intitule']} · {c['statut']})"
+            for c in cands[:6]
+        )
+        return {
+            "reply_status": "MISSING_PARAMETER",
+            "reply_message": (
+                "Pour enregistrer cet entretien, précisez le candidat concerné ainsi que la date "
+                "et l'heure souhaitées.\n\nDossiers actuellement disponibles :\n"
+                f"{sample_list}"
+            ),
+            "open_panel": None,
+            "ui_blocks": [],
+        }
+
+    # Date et heure de début
+    if not parsed.date_iso or not parsed.start_time:
+        return {
+            "reply_status": "MISSING_PARAMETER",
+            "reply_message": (
+                f"J'ai bien identifié le dossier de **{matched['full_name']}** "
+                f"({matched['offre_intitule']}).\n"
+                "Indiquez la **date** et l'**heure** souhaitées (ex. *demain à 10h00 en visio*) "
+                "afin que j'enregistre l'entretien immédiatement dans le planning."
+            ),
+            "open_panel": None,
+            "ui_blocks": [],
+        }
+
+    try:
+        start_dt = datetime.fromisoformat(f"{parsed.date_iso}T{parsed.start_time}:00+00:00")
+    except ValueError:
+        return {
+            "reply_status": "MISSING_PARAMETER",
+            "reply_message": (
+                "Le format de date ou d'heure n'a pas pu être interprété. "
+                "Précisez par exemple : *le 24/12/2026 à 10h30 en visio*."
+            ),
+            "open_panel": None,
+            "ui_blocks": [],
+        }
+
+    end_dt = start_dt + timedelta(minutes=parsed.duration_minutes)
+    payload = EntretienCreate(
+        candidature_id=int(matched["candidature_id"]),
+        type=TypeEntretien(parsed.interview_type),
+        debut=start_dt,
+        fin=end_dt,
+        duree_minutes=parsed.duration_minutes,
+        modalite=ModaliteEntretien(parsed.modalite),
+        lieu_ou_lien=parsed.location_or_link
+        or ("Visioconférence Doxa" if parsed.modalite == "visio" else "Siège Doxa"),
+        consignes_candidat=parsed.notes,
+        assignments=[],
+        auto_generate_slots=True,
+        via_ia=True,
+    )
+    try:
+        created = create_entretien(session, auth_user, payload)
+    except Exception as exc:
+        return {
+            "reply_status": "ERROR",
+            "reply_message": f"Impossible d'enregistrer l'entretien : {exc}",
+            "open_panel": None,
+            "ui_blocks": [],
+        }
+
+    modalite_label = "Visioconférence" if parsed.modalite == "visio" else "Présentiel"
+    date_fr = start_dt.strftime("%d/%m/%Y")
+    heure_debut = start_dt.strftime("%H:%M")
+    heure_fin = end_dt.strftime("%H:%M")
+    return {
+        "reply_status": "OK",
+        "reply_message": (
+            f"L'entretien **{parsed.interview_type}** de **{matched['full_name']}** "
+            f"({matched['offre_intitule']}) a été enregistré avec succès.\n\n"
+            f"- **Référence** : Entretien #{created.id}\n"
+            f"- **Créneau** : {date_fr} de {heure_debut} à {heure_fin} ({modalite_label})\n"
+            f"- **Statut du dossier** : passé en **Entretien planifié**\n\n"
+            "J'ouvre le planning des entretiens pour que vous puissiez le consulter immédiatement."
+        ),
+        "open_panel": OpenPanelDirective(
+            panel_id="planning_entretiens",
+            params={"offre_id": int(matched["offre_id"])},
+            title=f"Planning · {matched['offre_intitule']}",
+        ).model_dump(mode="json"),
+        "ui_blocks": [],
+    }
+
+
+def _build_live_workspace_snapshot(
+    session: Session,
+    auth_user: AuthenticatedUser,
+) -> str:
+    """Construit un résumé factuel concis de l'état réel en base PostgreSQL."""
+    lines: list[str] = [
+        f"Utilisateur connecté : {auth_user.prenom} {auth_user.nom} "
+        f"(rôle : {auth_user.role.value}).",
+        f"Date du jour (UTC) : {datetime.now(UTC).strftime('%Y-%m-%d')}.",
+    ]
+    try:
+        demandes_page = list_demandes(session, auth_user, limit=8, offset=0)
+        lines.append(f"Demandes de recrutement visibles : {demandes_page.total}.")
+        for d in demandes_page.items[:5]:
+            lines.append(f"  - Demande #{d.id} : {d.intitule_courant} (statut : {d.statut})")
+    except Exception:
+        logger.debug("Snapshot demandes indisponible")
+
+    try:
+        offres_page = list_offres(session, auth_user, limit=8, offset=0)
+        lines.append(f"Offres visibles : {offres_page.total}.")
+        for o in offres_page.items[:5]:
+            lines.append(f"  - Offre #{o.id} : {o.intitule_courant} (statut : {o.statut})")
+    except Exception:
+        logger.debug("Snapshot offres indisponible")
+
+    try:
+        ent_page = list_entretiens(session, auth_user, limit=8, offset=0)
+        lines.append(f"Entretiens visibles : {ent_page.total}.")
+        for e in ent_page.items[:5]:
+            lines.append(
+                f"  - Entretien #{e.id} (dossier #{e.candidature_id}, {e.type}) : "
+                f"{e.debut.strftime('%d/%m/%Y %H:%M')} — statut : {e.statut}"
+            )
+    except Exception:
+        logger.debug("Snapshot entretiens indisponible")
+
+    return "\n".join(lines)
+
+
+def _run_executive_copilot_reply(
+    session: Session,
+    *,
+    auth_user: AuthenticatedUser,
+    message: str,
+    requested_panel_id: str | None,
+    llm_smart: StructuredChatModel | None,
+) -> dict[str, Any] | None:
+    """Réponse conversationnelle ultra-professionnelle ancrée sur les faits réels PostgreSQL."""
+    if llm_smart is None:
+        return None
+
+    snapshot = _build_live_workspace_snapshot(session, auth_user)
+    system_prompt = (
+        "Tu es l'assistant exécutif de la plateforme Doxa Recrutement.\n"
+        "Règles absolues de ton et de qualité :\n"
+        "1. Réponds toujours en français professionnel, clair, concis, courtois et "
+        "orienté action.\n"
+        "2. Ne mentionne JAMAIS de termes techniques ou internes (aucune mention de A0, A1, A2, "
+        "A3, A4, A5, A6, A7, A8, A9, LangGraph, RAG, routeur, sous-graphe, payload, API, SQL).\n"
+        "3. Appuie-toi uniquement sur les faits réels fournis ci-dessous ; n'invente jamais de "
+        "candidat, d'offre ou d'entretien.\n"
+        "4. Si la base est encore vide sur un sujet, dis-le sobrement et indique exactement la "
+        "première étape concrète à réaliser.\n"
+        "5. Format : texte sobre en 2 à 5 phrases courtes, sans émoji, sans titre markdown, "
+        "sans séparateur ; liste à puces uniquement si elle apporte une vraie clarté.\n"
+        "6. Si l'utilisateur demande d'effectuer une action (ex. planifier un entretien, créer "
+        "une demande, analyser des CV), guide-le précisément ou confirme l'ouverture de l'espace "
+        "adapté.\n\n"
+        f"ÉTAT RÉEL DE LA PLATEFORME :\n{snapshot}"
+    )
+
+    try:
+        ai_msg = cast(Any, llm_smart).invoke(
+            [
+                SystemMessage(content=system_prompt),
+                HumanMessage(content=message),
+            ]
+        )
+        content = getattr(ai_msg, "content", None)
+        text_reply = content.strip() if isinstance(content, str) and content.strip() else None
+    except Exception:
+        logger.warning("Échec de génération copilote exécutif", exc_info=True)
+        return None
+
+    if not text_reply:
+        return None
+
+    panel_titles: dict[str, str] = {
+        "demande_form": "Nouvelle demande",
+        "demandes_list": "Demandes de recrutement",
+        "offre_detail": "Mes offres",
+        "candidatures_kanban": "Candidatures",
+        "strategie_diffusion": "Stratégies de diffusion",
+        "planning_entretiens": "Planning des entretiens",
+        "evaluation_grille": "Grille d'évaluation",
+        "synthese_decision": "Synthèse et décisions",
+        "audit_timeline": "Journal d'audit",
+        "document_viewer": "Lecteur de document",
+    }
+    open_panel_dict: dict[str, Any] | None = None
+    if requested_panel_id and requested_panel_id in panel_titles:
+        open_panel_dict = OpenPanelDirective(
+            panel_id=cast(Any, requested_panel_id),
+            params={},
+            title=panel_titles[requested_panel_id],
+        ).model_dump(mode="json")
+
+    return {
+        "reply_status": "OK",
+        "reply_message": text_reply,
+        "open_panel": open_panel_dict,
+        "ui_blocks": [],
+    }
+
+
 def _missing_param_response(title: str, reason: str, missing: list[str]) -> dict[str, Any]:
     alert = StatusAlertCardBlock(
         props=StatusAlertCardProps(
@@ -1349,6 +1772,27 @@ def build_live_subgraph_dispatcher(
 
         llm_fast = _resolve_llm_optional("fast")
         llm_smart = _resolve_llm_optional("smart")
+
+        # Création directe d'un entretien depuis une consigne naturelle dans le chat.
+        direct_interview = _try_create_interview_from_chat(
+            session,
+            auth_user=auth_user,
+            message=message,
+            explicit_offre_id=explicit_offre_id,
+            explicit_candidature_id=candidature_id,
+            llm_smart=llm_smart,
+        )
+        if direct_interview is not None:
+            return direct_interview
+
+        if target == "A0":
+            return _run_executive_copilot_reply(
+                session,
+                auth_user=auth_user,
+                message=message,
+                requested_panel_id=state.get("requested_panel_id"),
+                llm_smart=llm_smart,
+            )
 
         if target == "A4":
             if llm_fast is None or llm_smart is None:

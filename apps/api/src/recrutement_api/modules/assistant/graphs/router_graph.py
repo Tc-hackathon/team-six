@@ -921,8 +921,20 @@ def build_a0_router_graph(
         return "go" if state.get("autorisee") else "refus"
 
     def node_cl_clarify(state: EtatRouteur, config: RunnableConfig) -> EtatRouteur:
-        """Nœud `cl` : demande de préciser avec au maximum 2 choix (zéro outil exécuté)."""
+        """Nœud `cl` : laisse le copilote répondre en direct ou propose 2 choix clairs."""
         user_ctx = extract_user_context(config)
+        if subgraph_dispatcher is not None:
+            copilot_state: EtatRouteur = {**state, "target_assistant": "A0"}
+            dispatched = subgraph_dispatcher(copilot_state, config)
+            if dispatched is not None:
+                return {
+                    "target_assistant": "A0",
+                    "reply_status": dispatched.get("reply_status", "OK"),
+                    "reply_message": dispatched.get("reply_message", ""),
+                    "open_panel": dispatched.get("open_panel"),
+                    "ui_blocks": dispatched.get("ui_blocks", []),
+                }
+
         choices = [c for c in state.get("clarification_choices", []) if c.strip()][
             :MAX_CLARIFICATION_CHOICES
         ]
@@ -930,14 +942,13 @@ def build_a0_router_graph(
             choices = list(DEFAULT_CLARIFICATION_BY_ROLE[user_ctx.role][:MAX_CLARIFICATION_CHOICES])
 
         reason = (
-            "Votre demande est ambiguë. Précisez votre intention en choisissant l'une "
-            "des deux options ci-dessous :"
+            "Pourriez-vous préciser votre besoin afin que je puisse vous accompagner au mieux ?"
         )
         alert = StatusAlertCardBlock(
             props=StatusAlertCardProps(
                 code="CLARIFICATION_REQUIRED",
                 severity="info",
-                title="Précision nécessaire",
+                title="Précision souhaitée",
                 reason=reason,
                 clarification_choices=choices,
             )
@@ -982,7 +993,7 @@ def build_a0_router_graph(
         spec = INTENT_SPECS[intention]
         target_assistant = state.get("target_assistant", spec.target_assistant)
 
-        if subgraph_dispatcher is not None and target_assistant != "A0":
+        if subgraph_dispatcher is not None:
             dispatched = subgraph_dispatcher(state, config)
             if dispatched is not None:
                 return {
@@ -1007,9 +1018,9 @@ def build_a0_router_graph(
         )
         hint = ROLE_CAPABILITIES_HINT[user_ctx.role]
         reply_message = (
-            f"Demande orientée vers {target_assistant} ({spec.label})."
-            if target_assistant != "A0"
-            else f"Navigation prête pour votre rôle ({user_ctx.role}). {hint}"
+            f"J'ouvre l'espace « {panel_directive.title} » pour vous permettre d'avancer."
+            if panel_directive is not None
+            else f"Je suis prêt à vous accompagner. {hint}"
         )
         return {
             "target_assistant": target_assistant,
