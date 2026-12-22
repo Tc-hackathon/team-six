@@ -43,6 +43,15 @@ flowchart TB
 
 Chaque module contient `router.py` (HTTP), `service.py` (règles métier), `models.py` (tables) et `schemas.py` (contrats). Les routeurs sont déjà déclarés dans `modules/__init__.py` : ajouter un endpoint ne touche que le dossier de son module.
 
+### Accès démo
+
+- Application : https://doxa-recrutement-web.fly.dev/login
+- Email : `jury@doxa.dz`
+- Mot de passe : `Demo-c471a403-Doxa1!`
+- Rôle : recruteur, sans accès à l'administration
+
+Compte public, réservé à la démonstration : ne saisissez aucune donnée réelle de candidat.
+
 ### Production
 
 ```mermaid
