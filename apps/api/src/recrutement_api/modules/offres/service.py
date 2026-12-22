@@ -22,6 +22,7 @@ from typing import Any
 from sqlalchemy import column, exists, func, nulls_last, or_
 from sqlmodel import Session, col, select
 
+from recrutement_api.core.config import get_settings
 from recrutement_api.modules.audit import AuditActor, record_audit_event
 from recrutement_api.modules.auth import AuthenticatedUser, UserRole
 from recrutement_api.modules.candidatures import CanalSource, get_channel_candidature_stats
@@ -132,6 +133,11 @@ def _require_id(entity_id: int | None, label: str) -> int:
     if entity_id is None:
         raise RuntimeError(f"Identifiant manquant après persistance de '{label}'.")
     return entity_id
+
+
+def _build_public_apply_url(offre_id: int) -> str:
+    base = get_settings().app_public_base_url.rstrip("/")
+    return f"{base}/carrieres/{offre_id}"
 
 
 def _audit_actor(user: AuthenticatedUser) -> AuditActor:
@@ -309,6 +315,7 @@ def _load_offre_detail(session: Session, offre: Offre) -> OffreDetailRead:
         statut=statut,
         statut_libelle=STATUT_LABELS[statut],
         version_courante=offre.version_courante,
+        public_apply_url=_build_public_apply_url(offre_id),
         created_at=offre.created_at,
         current_version=current_version,
         versions=versions_read,
@@ -562,6 +569,7 @@ def list_offres(
                     [CanalDiffusion(c) for c in latest_strat.canaux] if latest_strat else []
                 ),
                 strategie_statut=(StrategieStatus(latest_strat.statut) if latest_strat else None),
+                public_apply_url=_build_public_apply_url(oid),
                 created_at=offre.created_at,
             )
         )

@@ -2,6 +2,7 @@ import { useQuery } from '@tanstack/react-query';
 import { type SubmitEvent, useMemo, useState } from 'react';
 import { Link, useParams } from 'react-router';
 
+import { useAuth } from '@/modules/auth';
 import { ApiError } from '@/shared/api/http';
 import { ArrowRightIcon, BrandMarkIcon, BriefcaseIcon, FileTextIcon } from '@/shared/ui/Icons';
 import { EmptyState, ErrorState, LoadingState } from '@/shared/ui/StateViews';
@@ -9,6 +10,7 @@ import { EmptyState, ErrorState, LoadingState } from '@/shared/ui/StateViews';
 import { type PublicOffre, fetchPublicOffres, submitPublicApplication } from './api';
 
 export function CareersPage() {
+  const { user } = useAuth();
   const { offreId } = useParams<{ offreId?: string }>();
   const initialSelectedId = offreId ? Number(offreId) : null;
 
@@ -19,12 +21,13 @@ export function CareersPage() {
   );
 
   // Formulaire de candidature
-  const [prenom, setPrenom] = useState('');
-  const [nom, setNom] = useState('');
-  const [email, setEmail] = useState('');
+  const [prenom, setPrenom] = useState(user?.prenom ?? '');
+  const [nom, setNom] = useState(user?.nom ?? '');
+  const [email, setEmail] = useState(user?.email ?? '');
   const [telephone, setTelephone] = useState('');
   const [cvFile, setCvFile] = useState<File | null>(null);
   const [lettreFile, setLettreFile] = useState<File | null>(null);
+  const [photoFile, setPhotoFile] = useState<File | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [submitError, setSubmitError] = useState<string | null>(null);
   const [submitSuccess, setSubmitSuccess] = useState<string | null>(null);
@@ -63,14 +66,18 @@ export function CareersPage() {
         telephone,
         cv: cvFile,
         lettre: lettreFile,
+        photo: photoFile,
       });
       setSubmitSuccess(res.message);
-      setPrenom('');
-      setNom('');
-      setEmail('');
+      if (!user) {
+        setPrenom('');
+        setNom('');
+        setEmail('');
+      }
       setTelephone('');
       setCvFile(null);
       setLettreFile(null);
+      setPhotoFile(null);
     } catch (err) {
       setSubmitError(
         err instanceof ApiError ? err.detail : 'Impossible d’enregistrer votre candidature.',
@@ -100,8 +107,16 @@ export function CareersPage() {
           </span>
           <span>Doxa Recrutement · Carrières</span>
         </div>
-        <Link to="/login" className="btn btn--secondary btn--sm" style={{ textDecoration: 'none' }}>
-          Espace collaborateur / candidat
+        <Link
+          to={user ? (user.role === 'candidat' ? '/candidat' : '/') : '/login'}
+          className="btn btn--secondary btn--sm"
+          style={{ textDecoration: 'none' }}
+        >
+          {user
+            ? user.role === 'candidat'
+              ? 'Mon espace candidat'
+              : 'Retour à la plateforme'
+            : 'Espace collaborateur / candidat'}
         </Link>
       </header>
 
@@ -323,7 +338,13 @@ export function CareersPage() {
                     />
                   </div>
 
-                  <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.6rem' }}>
+                  <div
+                    style={{
+                      display: 'grid',
+                      gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))',
+                      gap: '0.6rem',
+                    }}
+                  >
                     <label className="field">
                       <span className="field__label">CV (PDF obligatoire, 10 Mo max.) *</span>
                       <input
@@ -333,6 +354,16 @@ export function CareersPage() {
                           setCvFile(e.target.files?.[0] ?? null);
                         }}
                         required
+                      />
+                    </label>
+                    <label className="field">
+                      <span className="field__label">Photo de profil (PNG/JPG, optionnel)</span>
+                      <input
+                        type="file"
+                        accept="image/png,image/jpeg,.png,.jpg,.jpeg"
+                        onChange={(e) => {
+                          setPhotoFile(e.target.files?.[0] ?? null);
+                        }}
                       />
                     </label>
                     <label className="field">

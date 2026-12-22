@@ -47,8 +47,10 @@ from recrutement_api.modules.documents.storage import (
     delete_document_file,
     detect_verified_mime,
     generate_storage_key,
+    get_document_stored_size,
     resolve_storage_path,
     sanitize_display_filename,
+    validate_mime_for_document_type,
     write_document_bytes,
 )
 from recrutement_api.modules.offres import get_offre_audit_context, list_active_offre_ids
@@ -98,7 +100,7 @@ class _ResolvedUser:
 
 @dataclass(frozen=True, slots=True)
 class DocumentDownloadPayload:
-    """Descripteur sécurisé pour le streaming HTTP d'un document autorisé."""
+    """Descripteur sécurisé pour le streaming HTTP d'un document autorisé (RustFS ou local)."""
 
     document_id: int
     candidature_id: int
@@ -106,6 +108,8 @@ class DocumentDownloadPayload:
     mime: DocumentMime
     taille_octets: int
     file_path: Path
+    storage_root: Path
+    storage_key: str
 
 
 def _require_id(entity_id: int | None, label: str) -> int:
@@ -377,11 +381,12 @@ def upload_document(
         )
 
     verified_mime = detect_verified_mime(content)
+    validate_mime_for_document_type(doc_type, verified_mime, len(content))
     display_name = sanitize_display_filename(raw_filename, mime=verified_mime)
     sha256_hex = compute_sha256(content)
     storage_key = generate_storage_key(verified_mime)
 
-    write_document_bytes(storage_root, storage_key, content)
+    write_document_bytes(storage_root, storage_key, content, mime=verified_mime)
     try:
         demande_id, _ = get_offre_audit_context(session, snapshot.offre_id)
         doc = Document(
@@ -512,7 +517,8 @@ def prepare_document_download(
         raise DocumentForbiddenError()
 
     file_path = resolve_storage_path(storage_root, document.chemin_stockage)
-    if not file_path.is_file():
+    stored_size = get_document_stored_size(storage_root, document.chemin_stockage)
+    if stored_size is None:
         raise DocumentNotFoundError(
             "Le fichier physique associé au document est introuvable.",
             code="DOCUMENT_FILE_MISSING",
@@ -540,6 +546,8 @@ def prepare_document_download(
         candidature_id=document.candidature_id,
         nom_fichier=document.nom_fichier,
         mime=DocumentMime(document.mime),
-        taille_octets=file_path.stat().st_size,
+        taille_octets=stored_size,
         file_path=file_path,
+        storage_root=storage_root,
+        storage_key=document.chemin_stockage,
     )

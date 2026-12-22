@@ -6,6 +6,7 @@ import {
   AlertTriangleIcon,
   BriefcaseIcon,
   CheckCircleIcon,
+  ExternalLinkIcon,
   HelpCircleIcon,
   TableIcon,
   UsersIcon,
@@ -92,6 +93,7 @@ export function OfferAndStrategyDrawer({
   }
   const [strategyError, setStrategyError] = useState<string | null>(null);
   const [strategySuccess, setStrategySuccess] = useState<string | null>(null);
+  const [copiedApplyLink, setCopiedApplyLink] = useState(false);
 
   // Formulaire de création d'une nouvelle version v2+ (RG-13)
   const [isEditingVersion, setIsEditingVersion] = useState(false);
@@ -130,6 +132,26 @@ export function OfferAndStrategyDrawer({
   const usesCabinet = canaux.includes('CABINET_SPECIALISE');
   const canProposeStrategy =
     detail.statut === 'OFFRE_EN_PREPARATION' || detail.statut === 'REVISION_STRATEGIE_DEMANDEE';
+  const trimmedApplyUrl = (detail.public_apply_url ?? '').trim();
+  const publicApplyUrl =
+    trimmedApplyUrl.length > 0
+      ? trimmedApplyUrl
+      : typeof window !== 'undefined'
+        ? `${window.location.origin}/carrieres/${String(detail.id)}`
+        : `/carrieres/${String(detail.id)}`;
+  const isPublicApplyOpen =
+    detail.statut === 'OUVERTE_PRESELECTION' || detail.statut === 'EN_EVALUATION';
+
+  function handleCopyApplyUrl() {
+    if (typeof navigator !== 'undefined' && 'clipboard' in navigator) {
+      void navigator.clipboard.writeText(publicApplyUrl).then(() => {
+        setCopiedApplyLink(true);
+        window.setTimeout(() => {
+          setCopiedApplyLink(false);
+        }, 2500);
+      });
+    }
+  }
 
   function toggleCanal(canal: CanalDiffusion) {
     setStrategyError(null);
@@ -282,6 +304,59 @@ export function OfferAndStrategyDrawer({
           <span>{versionSuccess}</span>
         </div>
       ) : null}
+
+      <section
+        className="drh-callout drh-callout--neutral"
+        aria-label="Lien public de candidature"
+        style={{ display: 'flex', flexDirection: 'column', gap: '0.5rem' }}
+      >
+        <div
+          className="drh-callout__head"
+          style={{ justifyContent: 'space-between', flexWrap: 'wrap', gap: '0.4rem' }}
+        >
+          <strong>Lien public de candidature (généré automatiquement)</strong>
+          <span className={isPublicApplyOpen ? 'drh-version-pill' : 'drh-chip'}>
+            {isPublicApplyOpen
+              ? 'Formulaire ouvert aux candidats'
+              : 'Actif dès ouverture de la présélection'}
+          </span>
+        </div>
+        <p className="drh-callout__text" style={{ margin: 0 }}>
+          Partagez ce lien directement sur vos canaux : les candidats y déposent leurs coordonnées,
+          leur CV PDF et leur photo (stockés dans RustFS).
+        </p>
+        <div style={{ display: 'flex', gap: '0.45rem', flexWrap: 'wrap', alignItems: 'center' }}>
+          <input
+            type="text"
+            readOnly
+            aria-label="URL publique du formulaire de candidature"
+            className="drh-input"
+            style={{ flex: '1 1 240px', fontSize: '0.82rem' }}
+            value={publicApplyUrl}
+            onFocus={(event) => {
+              event.currentTarget.select();
+            }}
+          />
+          <button type="button" className="btn btn--secondary btn--sm" onClick={handleCopyApplyUrl}>
+            {copiedApplyLink ? 'Lien copié' : 'Copier le lien'}
+          </button>
+          <a
+            href={publicApplyUrl}
+            target="_blank"
+            rel="noreferrer"
+            className="btn btn--ghost btn--sm"
+            style={{
+              textDecoration: 'none',
+              display: 'inline-flex',
+              alignItems: 'center',
+              gap: '0.3rem',
+            }}
+          >
+            <span>Ouvrir</span>
+            <ExternalLinkIcon size={13} />
+          </a>
+        </div>
+      </section>
 
       <dl className="drh-meta-grid">
         <div>

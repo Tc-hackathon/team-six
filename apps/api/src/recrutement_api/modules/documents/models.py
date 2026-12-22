@@ -46,6 +46,7 @@ class DocumentType(StrEnum):
     LETTRE = "lettre"
     DIPLOME = "diplome"
     CERTIFICAT = "certificat"
+    PHOTO = "photo"
     AUTRE = "autre"
 
 

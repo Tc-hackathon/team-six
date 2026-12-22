@@ -8,8 +8,14 @@ import {
 } from '@/shared/api/http';
 import { resetPanel } from '@/shared/panelStore';
 
-import { type User, loginWithPassword, logoutSession, refreshSession } from './api';
-import { AuthContext, type AuthStatus } from './authContext';
+import {
+  type User,
+  loginWithPassword,
+  logoutSession,
+  refreshSession,
+  registerCandidateAccount,
+} from './api';
+import { AuthContext, type AuthStatus, type CandidateRegistrationPayload } from './authContext';
 
 export interface AuthProviderProps {
   children: ReactNode;
@@ -100,6 +106,15 @@ export function AuthProvider({ children, skipInitialRefresh = false }: AuthProvi
     [applyAuthenticatedSession],
   );
 
+  const registerCandidate = useCallback(
+    async (payload: CandidateRegistrationPayload): Promise<User> => {
+      const response = await registerCandidateAccount(payload);
+      applyAuthenticatedSession(response.access_token, response.user, true);
+      return response.user;
+    },
+    [applyAuthenticatedSession],
+  );
+
   const logout = useCallback(async (): Promise<void> => {
     try {
       await logoutSession();
@@ -115,9 +130,10 @@ export function AuthProvider({ children, skipInitialRefresh = false }: AuthProvi
       user,
       status,
       login,
+      registerCandidate,
       logout,
     }),
-    [user, status, login, logout],
+    [user, status, login, registerCandidate, logout],
   );
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;

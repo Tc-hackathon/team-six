@@ -207,8 +207,24 @@ function FinalDecisionWorkspace({ offreId }: { offreId: number }) {
     decision.statut === 'CLOTUREE_RETENUE' || decision.statut === 'CLOTUREE_SANS_SUITE';
 
   const managerOpinions = decision.opinions.filter((item) => item.role === 'manager');
+  const drhOpinions = decision.opinions.filter((item) => item.role === 'drh');
+  const latestDrhOpinion =
+    drhOpinions.length > 0
+      ? drhOpinions.reduce((acc, item) => (item.revision_number > acc.revision_number ? item : acc))
+      : null;
+  const isDisagreement = decision.statut === 'DESACCORD_A_ARBITRER';
   const isRevision = managerOpinions.length > 0;
   const motifRequired = isRevision || selectedOpinion !== 'RETENIR';
+
+  function handleAlignWithDrh(): void {
+    if (!latestDrhOpinion) return;
+    setSelectedOpinion(latestDrhOpinion.avis);
+    setSelectedCandidateIds([...latestDrhOpinion.candidature_ids]);
+    setMotif(
+      'Après concertation avec la DRH, je révise mon avis pour converger vers une double validation.',
+    );
+    setFormError(null);
+  }
 
   const defaultCandidateIds =
     synthese && synthese.candidats.length > 0
@@ -323,6 +339,44 @@ function FinalDecisionWorkspace({ offreId }: { offreId: number }) {
               ))}
             </tbody>
           </table>
+        </div>
+      ) : null}
+
+      {isDisagreement && !isClosed ? (
+        <div className="demande-alert demande-alert--warning" role="alert">
+          <AlertTriangleIcon size={16} />
+          <div style={{ display: 'flex', flexDirection: 'column', gap: '0.45rem' }}>
+            <span>
+              <strong>Désaccord avec la DRH :</strong> après échange hors plateforme, l’un de vous
+              deux (Manager ou DRH) doit réviser son avis pour converger en double validation.
+            </span>
+            {latestDrhOpinion ? (
+              <div
+                style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', flexWrap: 'wrap' }}
+              >
+                <span style={{ fontSize: '0.84rem' }}>
+                  Position actuelle DRH :{' '}
+                  <strong>{OPINION_TYPE_LABELS[latestDrhOpinion.avis]}</strong>
+                  {latestDrhOpinion.candidature_ids.length > 0 && synthese
+                    ? ` (${latestDrhOpinion.candidature_ids
+                        .map(
+                          (cid) =>
+                            synthese.candidats.find((c) => c.candidature_id === cid)
+                              ?.candidat_nom ?? `#${String(cid)}`,
+                        )
+                        .join(', ')})`
+                    : ''}
+                </span>
+                <button
+                  type="button"
+                  className="btn btn--secondary btn--sm"
+                  onClick={handleAlignWithDrh}
+                >
+                  M’aligner sur l’avis de la DRH
+                </button>
+              </div>
+            ) : null}
+          </div>
         </div>
       ) : null}
 

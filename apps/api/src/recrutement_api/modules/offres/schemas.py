@@ -157,6 +157,7 @@ class OffreSummaryRead(BaseModel):
     lieu_courant: str
     canaux_courants: list[CanalDiffusion]
     strategie_statut: StrategieStatus | None
+    public_apply_url: str = ""
     created_at: datetime
 
 
@@ -177,6 +178,7 @@ class OffreDetailRead(BaseModel):
     statut: OffreStatus
     statut_libelle: str
     version_courante: int
+    public_apply_url: str = ""
     created_at: datetime
     current_version: OffreVersionRead
     versions: list[OffreVersionRead]

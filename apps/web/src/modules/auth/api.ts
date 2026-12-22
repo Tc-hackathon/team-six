@@ -108,6 +108,25 @@ export function loginWithPassword(email: string, password: string): Promise<Toke
   );
 }
 
+export function registerCandidateAccount(payload: {
+  email: string;
+  password: string;
+  nom: string;
+  prenom: string;
+}): Promise<TokenResponse> {
+  return apiPost(
+    '/auth/register-candidat',
+    {
+      email: payload.email.trim().toLowerCase(),
+      password: payload.password,
+      nom: payload.nom.trim(),
+      prenom: payload.prenom.trim(),
+    },
+    tokenResponseSchema,
+    { skipAuth: true, skipRefresh: true },
+  );
+}
+
 export function refreshSession(signal?: AbortSignal): Promise<TokenResponse> {
   return apiPost('/auth/refresh', undefined, tokenResponseSchema, {
     skipAuth: true,

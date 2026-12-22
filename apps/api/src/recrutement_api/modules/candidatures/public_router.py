@@ -41,6 +41,10 @@ from recrutement_api.modules.documents import service as doc_service
 from recrutement_api.modules.documents.errors import DocumentError, DocumentTooLargeError
 from recrutement_api.modules.documents.models import MAX_DOCUMENT_SIZE_BYTES, DocumentType
 from recrutement_api.modules.documents.router import index_document_background
+from recrutement_api.modules.documents.storage import (
+    detect_verified_mime,
+    validate_mime_for_document_type,
+)
 from recrutement_api.modules.notifications.transport import get_email_transport
 from recrutement_api.modules.offres.models import Offre, OffreStatus, OffreVersion
 
@@ -255,6 +259,7 @@ async def postuler_offre_publique(
     cv: Annotated[UploadFile, File(...)],
     telephone: Annotated[str | None, Form(max_length=40)] = None,
     lettre: Annotated[UploadFile | None, File()] = None,
+    photo: Annotated[UploadFile | None, File()] = None,
 ) -> ApplicationCreatedResponse:
     offre = _fetch_public_offre(session, offre_id)
     if offre is None:
@@ -266,6 +271,19 @@ async def postuler_offre_publique(
     try:
         cv_bytes = await _read_bounded_file(cv)
         lettre_bytes = await _read_bounded_file(lettre) if lettre is not None else None
+        photo_bytes = await _read_bounded_file(photo) if photo is not None else None
+        # Pré-validation sécurité AVANT toute écriture DB (zéro pollution si fichier malveillant).
+        validate_mime_for_document_type(
+            DocumentType.CV, detect_verified_mime(cv_bytes), len(cv_bytes)
+        )
+        if lettre_bytes is not None and len(lettre_bytes) > 0:
+            validate_mime_for_document_type(
+                DocumentType.LETTRE, detect_verified_mime(lettre_bytes), len(lettre_bytes)
+            )
+        if photo_bytes is not None and len(photo_bytes) > 0:
+            validate_mime_for_document_type(
+                DocumentType.PHOTO, detect_verified_mime(photo_bytes), len(photo_bytes)
+            )
     except DocumentError as exc:
         raise HTTPException(
             status_code=exc.status_code,
@@ -275,6 +293,8 @@ async def postuler_offre_publique(
         await cv.close()
         if lettre is not None:
             await lettre.close()
+        if photo is not None:
+            await photo.close()
 
     candidate_user = get_or_create_candidate_user(
         session,
@@ -332,6 +352,16 @@ async def postuler_offre_publique(
                 doc_type=DocumentType.LETTRE,
                 raw_filename=lettre.filename,
                 content=lettre_bytes,
+                storage_root=settings.document_storage_path,
+            )
+        if photo is not None and photo_bytes:
+            doc_service.upload_document(
+                session,
+                auth_candidate,
+                cand_id,
+                doc_type=DocumentType.PHOTO,
+                raw_filename=photo.filename,
+                content=photo_bytes,
                 storage_root=settings.document_storage_path,
             )
     except DocumentError as exc:
@@ -392,6 +422,9 @@ async def create_manual_candidature(
     if cv is not None:
         try:
             cv_bytes = await _read_bounded_file(cv)
+            validate_mime_for_document_type(
+                DocumentType.CV, detect_verified_mime(cv_bytes), len(cv_bytes)
+            )
             cv_name = cv.filename
         except DocumentError as exc:
             raise HTTPException(

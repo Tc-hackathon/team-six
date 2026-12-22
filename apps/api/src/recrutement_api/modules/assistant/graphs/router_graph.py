@@ -694,14 +694,25 @@ def classify_intent_deterministic(
             for k in (
                 "strategie",
                 "canaux",
+                "canal",
                 "cabinet",
                 "ou diffuser",
                 "diffusion",
+                "recruitment channel",
+                "recuirtement channel",
+                "proper channel",
+                "which channel",
+                "sourcing channel",
+                "choose channel",
+                "best channel",
+                "job board",
+                "headhunter",
+                "channel",
             )
         ):
             return IntentClassification(
                 intention="strategie_canaux",
-                confiance=0.88,
+                confiance=0.9,
                 panel_id="strategie_diffusion",
             )
         if any(k in norm for k in ("synthese", "divergences", "points a verifier")):
@@ -963,6 +974,46 @@ def _detect_direct_workspace_listing_intent(
             confiance=0.95,
             panel_id="demandes_list",
             raison="Consultation directe du suivi des demandes autorisé pour ce rôle.",
+        )
+    if any(
+        k in norm
+        for k in (
+            "recruitment channel",
+            "recuirtement channel",
+            "proper channel",
+            "choose the proper",
+            "which channel",
+            "sourcing channel",
+            "choisir le canal",
+            "quels canaux",
+            "canal de recrutement",
+        )
+    ) and "strategie_canaux" in INTENTIONS.get(role, ()):
+        return IntentClassification(
+            intention="strategie_canaux",
+            confiance=0.94,
+            panel_id="strategie_diffusion",
+            raison="Choix des canaux de recrutement demandé (A3).",
+        )
+    if any(
+        k in norm
+        for k in (
+            "recruitment channel",
+            "recuirtement channel",
+            "proper channel",
+            "choose the proper",
+            "which channel",
+            "sourcing channel",
+            "choisir le canal",
+            "quels canaux",
+            "canal de recrutement",
+        )
+    ) and "strategie_canaux" in INTENTIONS.get(role, ()):
+        return IntentClassification(
+            intention="strategie_canaux",
+            confiance=0.94,
+            panel_id="strategie_diffusion",
+            raison="Choix des canaux de recrutement demandé (A3).",
         )
     return None
 

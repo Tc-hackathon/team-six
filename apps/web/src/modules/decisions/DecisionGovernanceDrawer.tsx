@@ -72,6 +72,7 @@ export function DecisionGovernanceDrawer({ offreId }: DecisionGovernanceDrawerPr
   const [avisError, setAvisError] = useState<string | null>(null);
   const [avisSuccess, setAvisSuccess] = useState<string | null>(null);
 
+  const [governanceMode, setGovernanceMode] = useState<'CO_VALIDATE' | 'DRH_ALONE'>('CO_VALIDATE');
   const [disagreementPath, setDisagreementPath] = useState<DisagreementPath>('OVERRIDE');
   const [overrideOutcome, setOverrideOutcome] = useState<
     'CLOTURER_RETENUE' | 'CLOTURER_SANS_SUITE'
@@ -150,6 +151,44 @@ export function DecisionGovernanceDrawer({ offreId }: DecisionGovernanceDrawerPr
               ? 'Avis DRH enregistré : vos avis sont alignés, vous pouvez clôturer en double validation.'
               : 'Avis DRH enregistré dans l’historique append-only.',
         );
+      },
+    });
+  }
+
+  function handleAlignWithManager() {
+    if (!latestManagerOpinion) return;
+    setAvisType(latestManagerOpinion.avis);
+    setSelectedCandidateIds([...latestManagerOpinion.candidature_ids]);
+    setAvisMotif(
+      'Après concertation externe avec le Manager, je révise mon avis pour converger vers une double validation.',
+    );
+    setAvisError(null);
+    setDisagreementPath('REVISION');
+  }
+
+  function handleAutonomousDrhClosure(event: SyntheticEvent<HTMLFormElement>) {
+    event.preventDefault();
+    setClotureError(null);
+
+    const parsed = clotureDecisionPayloadSchema.safeParse({
+      action: overrideOutcome,
+      decision_mode: 'DRH_UNILATERAL_OVERRIDE',
+      candidature_ids_retenues: overrideOutcome === 'CLOTURER_RETENUE' ? overrideCandidateIds : [],
+      motif_arbitrage: arbitrageMotif.trim() || null,
+    });
+
+    if (!parsed.success) {
+      setClotureError(
+        parsed.error.issues[0]?.message ??
+          'Le motif de décision autonome DRH (DRH_UNILATERAL_OVERRIDE) est obligatoire.',
+      );
+      return;
+    }
+
+    clotureMutation.mutate(parsed.data, {
+      onSuccess: (res) => {
+        setArbitrageMotif('');
+        setClosureResult(res);
       },
     });
   }
@@ -533,6 +572,157 @@ export function DecisionGovernanceDrawer({ offreId }: DecisionGovernanceDrawerPr
                 </div>
               ) : null}
 
+              {!isDisagreement ? (
+                <div className="drh-callout drh-callout--neutral">
+                  <div className="drh-callout__head">
+                    <strong>Mode de gouvernance de la décision DRH</strong>
+                  </div>
+                  <p className="drh-callout__text">
+                    Choisissez de co-valider avec le Manager (double validation) ou de trancher
+                    seule directement avec justification tracée.
+                  </p>
+                  <div
+                    className="drh-choice-grid"
+                    role="radiogroup"
+                    aria-label="Mode de gouvernance DRH"
+                  >
+                    <button
+                      type="button"
+                      role="radio"
+                      aria-checked={governanceMode === 'CO_VALIDATE'}
+                      className={`drh-choice-card${
+                        governanceMode === 'CO_VALIDATE' ? ' is-selected' : ''
+                      }`}
+                      onClick={() => {
+                        setGovernanceMode('CO_VALIDATE');
+                        setClotureError(null);
+                      }}
+                    >
+                      <span className="drh-choice-card__head">
+                        <strong>Co-valider avec le Manager</strong>
+                      </span>
+                      <span className="drh-choice-card__desc">
+                        Recueil des deux avis. En cas de désaccord, l’un des deux révise son avis
+                        après concertation.
+                      </span>
+                    </button>
+                    <button
+                      type="button"
+                      role="radio"
+                      aria-checked={governanceMode === 'DRH_ALONE'}
+                      className={`drh-choice-card drh-choice-card--disagreement${
+                        governanceMode === 'DRH_ALONE' ? ' is-selected' : ''
+                      }`}
+                      onClick={() => {
+                        setGovernanceMode('DRH_ALONE');
+                        setClotureError(null);
+                      }}
+                    >
+                      <span className="drh-choice-card__head">
+                        <strong>Trancher seule (Décision autonome DRH)</strong>
+                      </span>
+                      <span className="drh-choice-card__desc">
+                        Clôturer directement sans attendre le Manager (`DRH_UNILATERAL_OVERRIDE`)
+                        avec motif obligatoire.
+                      </span>
+                    </button>
+                  </div>
+
+                  {governanceMode === 'DRH_ALONE' ? (
+                    <form className="drh-subform" onSubmit={handleAutonomousDrhClosure} noValidate>
+                      <div className="drh-field">
+                        <label className="drh-field-label" htmlFor="drh-alone-outcome">
+                          Issue de la décision autonome DRH
+                        </label>
+                        <select
+                          id="drh-alone-outcome"
+                          className="drh-select"
+                          value={overrideOutcome}
+                          onChange={(event) => {
+                            setOverrideOutcome(
+                              event.target.value as 'CLOTURER_RETENUE' | 'CLOTURER_SANS_SUITE',
+                            );
+                          }}
+                        >
+                          <option value="CLOTURER_RETENUE">
+                            Clôturer en retenant un ou des candidats
+                          </option>
+                          <option value="CLOTURER_SANS_SUITE">
+                            Clôturer sans suite (aucun candidat retenu)
+                          </option>
+                        </select>
+                      </div>
+
+                      {overrideOutcome === 'CLOTURER_RETENUE' ? (
+                        <fieldset className="drh-checkbox-fieldset">
+                          <legend className="drh-field-label">
+                            Candidat(s) retenu(s) par décision DRH *
+                          </legend>
+                          {synthese.candidats.map((cand) => (
+                            <label key={cand.candidature_id} className="drh-checkbox-row">
+                              <input
+                                type="checkbox"
+                                checked={overrideCandidateIds.includes(cand.candidature_id)}
+                                onChange={() => {
+                                  toggleCandidate(
+                                    overrideCandidateIds,
+                                    setOverrideCandidateIds,
+                                    cand.candidature_id,
+                                  );
+                                }}
+                              />
+                              <span>
+                                {cand.candidat_nom} (score {formatScore(cand.moyenne_ponderee)})
+                              </span>
+                            </label>
+                          ))}
+                        </fieldset>
+                      ) : null}
+
+                      <div className="drh-field">
+                        <label className="drh-field-label" htmlFor="drh-alone-motif">
+                          Motif obligatoire de la décision autonome DRH *
+                        </label>
+                        <textarea
+                          id="drh-alone-motif"
+                          className="drh-textarea"
+                          rows={3}
+                          value={arbitrageMotif}
+                          placeholder="Expliquez la raison de la décision autonome DRH (urgence, délégation, critères objectifs…)."
+                          onChange={(event) => {
+                            setArbitrageMotif(event.target.value);
+                          }}
+                        />
+                      </div>
+
+                      {clotureError ? (
+                        <p className="drh-form-error" role="alert">
+                          {clotureError}
+                        </p>
+                      ) : null}
+
+                      {clotureMutation.isError ? (
+                        <p className="drh-form-error" role="alert">
+                          {clotureMutation.error instanceof ApiError
+                            ? clotureMutation.error.detail
+                            : 'Impossible d’enregistrer la décision autonome DRH.'}
+                        </p>
+                      ) : null}
+
+                      <button
+                        type="submit"
+                        className="btn btn--disagreement"
+                        disabled={clotureMutation.isPending}
+                      >
+                        {clotureMutation.isPending
+                          ? 'Clôture en cours…'
+                          : 'Clôturer seule (Décision autonome DRH)'}
+                      </button>
+                    </form>
+                  ) : null}
+                </div>
+              ) : null}
+
               {isDisagreement ? (
                 <div className="drh-callout drh-callout--disagreement">
                   <div className="drh-callout__head">
@@ -540,8 +730,22 @@ export function DecisionGovernanceDrawer({ offreId }: DecisionGovernanceDrawerPr
                     <strong>Désaccord DRH / Manager à arbitrer</strong>
                   </div>
                   <p className="drh-callout__text">
-                    Les avis divergent. Choisissez l’une des trois voies de gouvernance ci-dessous :
+                    Les avis divergent. Après concertation externe entre la DRH et le Manager, l’un
+                    des deux peut réviser son avis pour converger en double validation, ou
+                    choisissez une autre voie de gouvernance ci-dessous :
                   </p>
+                  {latestManagerOpinion ? (
+                    <div style={{ marginBottom: '0.5rem' }}>
+                      <button
+                        type="button"
+                        className="btn btn--secondary btn--sm"
+                        onClick={handleAlignWithManager}
+                      >
+                        M’aligner sur l’avis du Manager (
+                        {OPINION_TYPE_LABELS[latestManagerOpinion.avis]})
+                      </button>
+                    </div>
+                  ) : null}
 
                   <div
                     className="drh-choice-grid"
@@ -736,7 +940,8 @@ export function DecisionGovernanceDrawer({ offreId }: DecisionGovernanceDrawerPr
                 </div>
               ) : null}
 
-              {!isDisagreement || disagreementPath === 'REVISION' ? (
+              {(!isDisagreement && governanceMode === 'CO_VALIDATE') ||
+              (isDisagreement && disagreementPath === 'REVISION') ? (
                 <form className="drh-decision-form" onSubmit={handleSubmitAvis} noValidate>
                   <div className="drh-section-heading">
                     <h4>
